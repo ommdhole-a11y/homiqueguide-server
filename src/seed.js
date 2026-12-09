@@ -351,7 +351,13 @@ function clearAll() {
   `);
 }
 
+// Runs as a single transaction: if any insert fails, nothing is written,
+// so a half-seeded database can never block the next start.
 export function seed() {
+  db.transaction(seedAll)();
+}
+
+function seedAll() {
   clearAll();
 
   const email = process.env.ADMIN_EMAIL || "admin@homiqueguide.com";
@@ -456,7 +462,7 @@ export function seed() {
   }
 
   console.log("Database seeded successfully.");
-  console.log(`Admin login: ${email} / ${password}`);
+  console.log(`Admin login: ${email} (password from ADMIN_PASSWORD)`);
 }
 
 const isDirectRun = process.argv[1] && process.argv[1].endsWith("seed.js");
