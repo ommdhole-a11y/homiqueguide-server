@@ -50,7 +50,7 @@ import {
   checkSignupPhoneTicket,
 } from "../lib/accounts.js";
 import { smsConfigured, smsIsDevMode, sendOtpSms } from "../services/sms.js";
-import { emailConfigured, emailIsDevMode, sendPasswordResetEmail } from "../services/email.js";
+import { emailConfigured, emailIsDevMode, sendPasswordResetEmail, sendWelcomeEmail } from "../services/email.js";
 
 const router = Router();
 router.use(requireClientHeader);
@@ -58,6 +58,16 @@ router.use(loadAccount);
 
 const BCRYPT_ROUNDS = 12;
 const MIN = 60_000;
+// Welcome mail runs after the response; a mail failure never blocks signup.
+function welcome(user, method) {
+  if (!user?.email || !(emailConfigured() || emailIsDevMode())) return;
+  const type = ACCOUNT_TYPE_LABELS[user.primaryRole] || "HomiqueGuide";
+  sendWelcomeEmail({ to: user.email, name: user.name, phone: user.phone || "", roleLabel: type, method, dashboardUrl: dashboardUrl() }).catch((e) =>
+    console.error("Welcome email failed:", e.message)
+  );
+}
+const ACCOUNT_TYPE_LABELS = { buyer: "Buyer", tenant: "Tenant", owner: "Owner", agent: "Agent", broker: "Broker", agency: "Agency", developer: "Builder / Developer", channel_partner: "Channel Partner" };
+
 const dashboardUrl = () => (process.env.DASHBOARD_URL || "http://localhost:5174").replace(/\/$/, "");
 const googleConfigured = () =>
   Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI);
@@ -197,7 +207,9 @@ router.post("/register", limitRegister, async (req, res) => {
   }
   audit(req, "account.registered", { actorId: user.id, entity: "user", entityId: user.id, meta: { accountType } });
   createSession(req, res, user.id, Boolean(b.remember));
-  res.status(201).json({ data: mapAccount(user) });
+  const account = mapAccount(user);
+  res.status(201).json({ data: account });
+  welcome(account, "password");
 });
 
 // ---------------------------------------------------------------- login
@@ -554,6 +566,7 @@ router.get("/google/callback", limitAuth, async (req, res) => {
     });
     isNew = true;
     audit(req, "account.registered", { actorId: user.id, meta: { method: "google", accountType: saved.type } });
+    welcome(mapAccount(user), "google");
   }
   if (user.status !== "active") return back("error=inactive");
   if (!link) {

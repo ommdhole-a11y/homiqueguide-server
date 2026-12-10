@@ -8,7 +8,8 @@ import { isProduction } from "../lib/security.js";
 let transport = null;
 
 export function emailConfigured() {
-  if (process.env.SMTP_HOST && process.env.MAIL_FROM) return true;
+  // A mailbox login without its password is not usable yet.
+  if (process.env.SMTP_HOST && process.env.MAIL_FROM && (!process.env.SMTP_USER || process.env.SMTP_PASS)) return true;
   return !isProduction();
 }
 
@@ -61,4 +62,27 @@ export function sendPasswordResetEmail(to, name, link) {
      <p style="font-size:13px;color:#74748A">If you did not ask for this, ignore this email. Your password stays the same.</p>`
   );
   return sendEmail({ to, subject: "Reset your HomiqueGuide password", text, html });
+}
+
+// Sent once when an account is created. Passwords are stored hashed and are
+// never emailed: the mail confirms the login ID and how to sign in.
+export function sendWelcomeEmail({ to, name, phone, roleLabel, method, dashboardUrl }) {
+  const loginUrl = `${dashboardUrl}/login`;
+  const how =
+    method === "google"
+      ? "Sign in with the “Continue with Google” button using this Google account."
+      : `Sign in with your email and the password you chose${phone ? `, or with your mobile number (${phone}) and a one-time code` : ""}. Forgot it? Use “Forgot password” on the login page.`;
+  const text = `Hi ${name},\n\nWelcome to HomiqueGuide! Your ${roleLabel} account is ready.\n\nLogin ID: ${to}${phone ? `\nMobile: ${phone}` : ""}\n${how}\n\nLog in: ${loginUrl}\n\nFor your safety we never send passwords by email.`;
+  const html = layout(
+    "Welcome to HomiqueGuide",
+    `<p>Hi ${escape(name)},</p><p>Your <strong>${escape(roleLabel)}</strong> account is ready.</p>
+     <table cellpadding="0" cellspacing="0" style="margin:16px 0;background:#F7F8FC;border-radius:10px;width:100%"><tr><td style="padding:14px 16px;font-size:14px">
+       <div><span style="color:#74748A">Login ID:</span> <strong>${escape(to)}</strong></div>
+       ${phone ? `<div style="margin-top:4px"><span style="color:#74748A">Mobile:</span> <strong>${escape(phone)}</strong></div>` : ""}
+     </td></tr></table>
+     <p style="font-size:14px">${escape(how)}</p>
+     <p style="margin:24px 0"><a href="${escape(loginUrl)}" style="background:#6633EC;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700">Open my dashboard</a></p>
+     <p style="font-size:13px;color:#74748A">For your safety we never send passwords by email.</p>`
+  );
+  return sendEmail({ to, subject: "Welcome to HomiqueGuide — your account is ready", text, html });
 }
