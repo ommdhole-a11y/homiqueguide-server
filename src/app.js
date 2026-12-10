@@ -1,0 +1,89 @@
+import express from "express";
+import cors from "cors";
+import { uploadsDir } from "./db.js";
+import authRoutes from "./routes/auth.js";
+import accountRoutes from "./routes/account.js";
+import propertyRoutes from "./routes/properties.js";
+import leadRoutes from "./routes/leads.js";
+import faqRoutes from "./routes/faqs.js";
+import seoRoutes from "./routes/seo.js";
+import settingsRoutes from "./routes/settings.js";
+import publicRoutes from "./routes/public.js";
+import dashboardRoutes from "./routes/dashboard.js";
+import bannerRoutes from "./routes/banners.js";
+import uploadRoutes from "./routes/uploads.js";
+import { securityHeaders, rateLimit, isProduction } from "./lib/security.js";
+
+export function createApp() {
+  const app = express();
+  app.disable("x-powered-by");
+  // nginx sits in front; trust exactly one proxy hop for req.ip.
+  app.set("trust proxy", 1);
+
+  const allowedOrigins = (process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  app.use(securityHeaders);
+  app.use(
+    cors({
+      origin(origin, callback) {
+        // No Origin header: same-origin, server-side fetches (Next.js) or curl.
+        if (!origin) return callback(null, true);
+        if (allowedOrigins.includes(origin)) return callback(null, true);
+        // Local development without a list allows any origin; production never does.
+        if (allowedOrigins.length === 0 && !isProduction()) return callback(null, true);
+        return callback(null, false);
+      },
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: "1mb" }));
+
+  // Broad per-IP ceiling for the whole API; tighter limits sit on auth routes.
+  app.use("/api", rateLimit({ name: "api", limit: 600, windowMs: 60_000 }));
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true, service: "homiqueguide-server", regions: ["India", "UK", "US"] });
+  });
+
+  app.use("/api/auth", authRoutes);
+  app.use("/api/account", accountRoutes);
+  app.use("/api/properties", propertyRoutes);
+  app.use("/api/leads", leadRoutes);
+  app.use("/api/faqs", faqRoutes);
+  app.use("/api/seo-pages", seoRoutes);
+  app.use("/api/settings", settingsRoutes);
+  app.use("/api/dashboard", dashboardRoutes);
+  app.use("/api/public", publicRoutes);
+  app.use("/api/banners", bannerRoutes);
+  app.use("/api/uploads", uploadRoutes);
+
+  // Uploaded images: file names are random and never reused, so cache hard.
+  app.use(
+    "/uploads",
+    express.static(uploadsDir, {
+      immutable: true,
+      maxAge: "365d",
+      index: false,
+      setHeaders: (res) => {
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+      },
+    })
+  );
+
+  app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
+
+  // Never leak internal error text to clients; it goes to the server log.
+  app.use((err, _req, res, _next) => {
+    if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON body." });
+    if (err?.type === "entity.too.large") return res.status(413).json({ error: "Request is too large." });
+    const status = Number(err?.status) >= 400 && Number(err?.status) < 500 ? Number(err.status) : 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: status === 500 ? "Something went wrong. Please try again." : err.message });
+  });
+
+  return app;
+}
