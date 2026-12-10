@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../db.js";
-import { mapProperty, mapFaq, mapSeoPage, mapSettings } from "../mappers.js";
+import { mapProperty, mapFaq, mapSeoPage, mapSettings, mapBanner } from "../mappers.js";
 import { normalizeRegion } from "../middleware/auth.js";
 import { createLead } from "./leads.js";
 
@@ -44,6 +44,19 @@ router.get("/:region/faqs", requireRegion, (req, res) => {
     .prepare("SELECT * FROM faqs WHERE region = ? ORDER BY category, question")
     .all(req.region);
   res.json({ data: rows.map(mapFaq) });
+});
+
+// Active banners grouped by placement: { hero: [...], buy: [...], ... }
+router.get("/:region/banners", requireRegion, (req, res) => {
+  const rows = db
+    .prepare("SELECT * FROM banners WHERE region = ? AND active = 1 ORDER BY sort_order, created_at")
+    .all(req.region);
+  const grouped = {};
+  for (const b of rows.map(mapBanner)) {
+    const { id, imageUrl, mobileImageUrl, title, subtitle, linkUrl, linkLabel } = b;
+    (grouped[b.placement] ||= []).push({ id, imageUrl, mobileImageUrl, title, subtitle, linkUrl, linkLabel });
+  }
+  res.json({ data: grouped });
 });
 
 router.get("/:region/seo-pages", requireRegion, (req, res) => {

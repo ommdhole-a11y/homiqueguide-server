@@ -347,6 +347,7 @@ function clearAll() {
     DELETE FROM faqs;
     DELETE FROM seo_pages;
     DELETE FROM settings;
+    DELETE FROM banners;
     DELETE FROM users;
   `);
 }

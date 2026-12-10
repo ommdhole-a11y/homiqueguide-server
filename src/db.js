@@ -10,6 +10,13 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
+// Uploaded images live next to the database, outside git, so deploys
+// (git reset --hard) never remove them.
+export const uploadsDir = path.join(dataDir, "uploads");
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
 const dbPath = path.join(dataDir, "homiqueguide.db");
 const db = new Database(dbPath);
 
@@ -83,6 +90,23 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  CREATE TABLE IF NOT EXISTS banners (
+    id TEXT PRIMARY KEY,
+    region TEXT NOT NULL,
+    placement TEXT NOT NULL DEFAULT 'hero',
+    image_url TEXT NOT NULL,
+    mobile_image_url TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    subtitle TEXT NOT NULL DEFAULT '',
+    link_url TEXT NOT NULL DEFAULT '',
+    link_label TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_banners_region_placement ON banners (region, placement, sort_order);
 
   CREATE TABLE IF NOT EXISTS settings (
     region TEXT PRIMARY KEY,

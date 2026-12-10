@@ -97,3 +97,22 @@ export function mapUser(row) {
     role: row.role,
   };
 }
+
+export function mapBanner(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    region: row.region,
+    placement: row.placement,
+    imageUrl: row.image_url,
+    mobileImageUrl: row.mobile_image_url,
+    title: row.title,
+    subtitle: row.subtitle,
+    linkUrl: row.link_url,
+    linkLabel: row.link_label,
+    sortOrder: row.sort_order,
+    active: Boolean(row.active),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}

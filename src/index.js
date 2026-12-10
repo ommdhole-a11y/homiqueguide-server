@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import db from "./db.js";
+import db, { uploadsDir } from "./db.js";
 import { seed } from "./seed.js";
 import authRoutes from "./routes/auth.js";
 import propertyRoutes from "./routes/properties.js";
@@ -11,6 +11,8 @@ import seoRoutes from "./routes/seo.js";
 import settingsRoutes from "./routes/settings.js";
 import publicRoutes from "./routes/public.js";
 import dashboardRoutes from "./routes/dashboard.js";
+import bannerRoutes from "./routes/banners.js";
+import uploadRoutes from "./routes/uploads.js";
 
 const userCount = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
 if (userCount === 0) {
@@ -55,6 +57,22 @@ app.use("/api/seo-pages", seoRoutes);
 app.use("/api/settings", settingsRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/public", publicRoutes);
+app.use("/api/banners", bannerRoutes);
+app.use("/api/uploads", uploadRoutes);
+
+// Uploaded images: file names are random and never reused, so cache hard.
+app.use(
+  "/uploads",
+  express.static(uploadsDir, {
+    immutable: true,
+    maxAge: "365d",
+    index: false,
+    setHeaders: (res) => {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    },
+  })
+);
 
 app.use((err, _req, res, _next) => {
   console.error(err);
