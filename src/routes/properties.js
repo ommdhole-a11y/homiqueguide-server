@@ -17,8 +17,8 @@ function slugify(text) {
 router.get("/", requireAuth, (req, res) => {
   const region = normalizeRegion(req.query.region);
   const rows = region
-    ? db.prepare("SELECT * FROM properties WHERE region = ? ORDER BY updated_at DESC").all(region)
-    : db.prepare("SELECT * FROM properties ORDER BY updated_at DESC").all();
+    ? db.prepare("SELECT * FROM properties WHERE region = ? AND deleted_at IS NULL ORDER BY updated_at DESC").all(region)
+    : db.prepare("SELECT * FROM properties WHERE deleted_at IS NULL ORDER BY updated_at DESC").all();
   res.json({ data: rows.map(mapProperty) });
 });
 

@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import db from "../db.js";
 import { hashSecret, randomToken, safeEqual, parseCookies, cookieOptions, clientIp, userAgent, hit } from "./security.js";
 import { COMPANY_TYPES } from "./validate.js";
+import { memberships } from "./access.js";
 
 export const SESSION_COOKIE = "hq_session";
 const DAY = 24 * 60 * 60 * 1000;
@@ -33,6 +34,8 @@ export function rolesOf(userId) {
 export function mapAccount(user) {
   const profile = db.prepare("SELECT * FROM user_profiles WHERE user_id = ?").get(user.id) || {};
   const roles = rolesOf(user.id);
+  const orgs = memberships(user.id);
+  const activeRole = roles.includes(user.active_role) ? user.active_role : roles[0] || "buyer";
   return {
     id: user.id,
     name: user.name,
@@ -43,6 +46,9 @@ export function mapAccount(user) {
     hasPassword: Boolean(user.password_hash),
     roles,
     primaryRole: roles[0] || "buyer",
+    activeRole,
+    verified: Boolean(profile.verified_at),
+    organizations: orgs.map((o) => ({ id: o.id, name: o.name, type: o.type, role: o.role, verified: Boolean(o.verified_at) })),
     isCompany: roles.some((r) => COMPANY_TYPES.includes(r)),
     profile: {
       avatarUrl: profile.avatar_url || "",
@@ -80,6 +86,15 @@ export function createAccount({ name, email, phone, passwordHash, accountType, p
       company?.gstNumber || "",
       company?.city || ""
     );
+    // Agency and developer accounts own an organization from day one.
+    if (COMPANY_TYPES.includes(accountType)) {
+      const orgId = `org_${id}`;
+      db.prepare(
+        `INSERT INTO organizations (id, type, name, website, rera_number, gst_number, city, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(orgId, accountType, company?.name || name, company?.website || "", company?.reraNumber || "", company?.gstNumber || "", company?.city || "", id);
+      db.prepare("INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')").run(orgId, id);
+    }
   })();
   return getUserById(id);
 }

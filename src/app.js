@@ -12,6 +12,8 @@ import publicRoutes from "./routes/public.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import bannerRoutes from "./routes/banners.js";
 import uploadRoutes from "./routes/uploads.js";
+import appRoutes from "./routes/app/index.js";
+import adminRoutes from "./routes/admin.js";
 import { securityHeaders, rateLimit, isProduction, isTrustedServer } from "./lib/security.js";
 
 export function createApp() {
@@ -59,6 +61,8 @@ export function createApp() {
   app.use("/api/public", publicRoutes);
   app.use("/api/banners", bannerRoutes);
   app.use("/api/uploads", uploadRoutes);
+  app.use("/api/app", appRoutes);
+  app.use("/api/admin", adminRoutes);
 
   // Uploaded images: file names are random and never reused, so cache hard.
   app.use(

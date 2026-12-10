@@ -1,0 +1,504 @@
+// End-to-end tests for Phases 2-9: organizations, listings and moderation,
+// lead ownership (IDOR), CRM, visits and follow-ups, developer and channel
+// partner flows, notifications, analytics and admin tools.
+
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-platform-"));
+process.env.DATA_DIR = dataDir;
+process.env.JWT_SECRET = "test-secret-that-is-long-enough-for-checks-123456";
+process.env.SMS_PROVIDER = "console";
+process.env.NODE_ENV = "test";
+
+const { default: db } = await import("../src/db.js");
+const { createApp } = await import("../src/app.js");
+const { resetRateLimits } = await import("../src/lib/security.js");
+const { runReminders } = await import("../src/lib/notify.js");
+const bcrypt = (await import("bcryptjs")).default;
+const jwt = (await import("jsonwebtoken")).default;
+const sharp = (await import("sharp")).default;
+
+let server;
+let base;
+let adminToken;
+const realLog = console.log;
+
+before(async () => {
+  console.log = () => {};
+  db.prepare("INSERT INTO users (id, name, email, password_hash, role) VALUES ('admin1', 'Admin', 'admin@test.dev', ?, 'admin')").run(
+    bcrypt.hashSync("AdminPass1", 4)
+  );
+  adminToken = jwt.sign({ sub: "admin1" }, process.env.JWT_SECRET);
+  server = createApp().listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  console.log = realLog;
+  server.close();
+  db.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+beforeEach(() => resetRateLimits());
+
+function client() {
+  let cookie = "";
+  const self = {
+    async call(method, url, body, headers = {}) {
+      const res = await fetch(base + url, {
+        method,
+        redirect: "manual",
+        headers: { "Content-Type": "application/json", "X-HQ-Client": "1", ...(cookie ? { Cookie: cookie } : {}), ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      for (const c of res.headers.getSetCookie?.() || []) {
+        const [pair] = c.split(";");
+        if (pair.startsWith("hq_session=")) cookie = pair === "hq_session=" ? "" : pair;
+      }
+      let json = null;
+      try {
+        json = await res.json();
+      } catch {
+        /* empty */
+      }
+      return { status: res.status, body: json };
+    },
+    async upload(buf, name = "photo.png") {
+      const fd = new FormData();
+      fd.append("file", new Blob([buf]), name);
+      const res = await fetch(`${base}/api/app/uploads`, { method: "POST", headers: { "X-HQ-Client": "1", Cookie: cookie }, body: fd });
+      return { status: res.status, body: await res.json() };
+    },
+  };
+  return self;
+}
+
+const admin = (method, url, body) => client().call(method, url, body, { Authorization: `Bearer ${adminToken}` });
+
+let seq = 7000000000;
+async function signup(type, extra = {}) {
+  const c = client();
+  const phone = String(++seq);
+  const sent = await c.call("POST", "/api/account/otp/send", { phone, purpose: "signup" });
+  const ok = await c.call("POST", "/api/account/otp/verify-signup", { phone, code: sent.body.devCode });
+  const r = await c.call("POST", "/api/account/register", {
+    name: extra.name || `${type} user`,
+    email: `${type}${phone}@test.dev`,
+    phone,
+    password: "Secret123",
+    confirmPassword: "Secret123",
+    accountType: type,
+    acceptTerms: true,
+    phoneTicket: ok.body.data.phoneTicket,
+    ...(["agency", "developer"].includes(type) ? { company: { name: extra.company || `${type} Co`, city: "Pune" } } : {}),
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  c.account = r.body.data;
+  c.phone = phone;
+  return c;
+}
+
+let png;
+async function photo() {
+  png ||= await sharp({ create: { width: 64, height: 48, channels: 3, background: "#6633ec" } }).png().toBuffer();
+  return png;
+}
+
+const listing = {
+  title: "Sunny 2 BHK apartment near the park",
+  purpose: "sale",
+  category: "residential",
+  type: "Apartment",
+  bhk: 2,
+  bathrooms: 2,
+  price: 8500000,
+  carpetArea: 950,
+  city: "Pune",
+  locality: "Baner",
+  description: "Bright corner flat with two balconies, covered parking and a view of the park.",
+  amenities: ["Lift", "Parking"],
+};
+
+// Creates a listing with a photo, submits it and has the admin approve it.
+async function liveListing(c, extra = {}) {
+  const created = await c.call("POST", "/api/app/properties", { ...listing, ...extra });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const id = created.body.data.id;
+  const up = await c.upload(await photo());
+  assert.equal(up.status, 201, JSON.stringify(up.body));
+  const media = await c.call("PUT", `/api/app/properties/${id}/media`, { items: [{ kind: "image", url: up.body.data.url }] });
+  assert.equal(media.status, 200);
+  assert.equal((await c.call("POST", `/api/app/properties/${id}/submit`)).status, 200);
+  assert.equal((await admin("POST", `/api/admin/properties/${id}/moderate`, { action: "approve" })).status, 200);
+  return (await c.call("GET", `/api/app/properties/${id}`)).body.data;
+}
+
+const enquire = (slug, body) =>
+  client().call("POST", `/api/public/india/properties/${slug}/enquiry`, {
+    name: "Ravi Buyer",
+    phone: "9811122233",
+    message: "Is it available?",
+    consent: true,
+    ...body,
+  });
+
+// ---------------------------------------------------------------- Phase 2
+
+test("company signup creates an organization the account owns", async () => {
+  const dev = await signup("developer", { company: "Skyline Builders" });
+  assert.equal(dev.account.organizations.length, 1);
+  assert.equal(dev.account.organizations[0].role, "owner");
+  assert.equal(dev.account.organizations[0].name, "Skyline Builders");
+});
+
+test("dashboard writes need the client header and a session", async () => {
+  const c = await signup("owner");
+  const noHeader = await fetch(`${base}/api/app/properties`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(noHeader.status, 403);
+  const anon = await client().call("GET", "/api/app/properties");
+  assert.equal(anon.status, 401);
+  assert.equal((await c.call("GET", "/api/app/properties")).status, 200);
+});
+
+test("roles can be added and switched; company roles cannot be self-assigned", async () => {
+  const c = await signup("buyer");
+  assert.equal((await c.call("POST", "/api/app/roles", { role: "agency" })).status, 400);
+  const r = await c.call("POST", "/api/app/roles", { role: "owner" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.data.roles.sort(), ["buyer", "owner"]);
+  assert.equal(r.body.data.activeRole, "owner");
+  assert.equal((await c.call("PATCH", "/api/app/active-role", { role: "developer" })).status, 400);
+});
+
+// ---------------------------------------------------------------- Phase 3
+
+test("listing flow: draft, missing details, submit, approve, public page with photos", async () => {
+  const owner = await signup("owner");
+  const created = await owner.call("POST", "/api/app/properties", listing);
+  assert.equal(created.status, 201);
+  const id = created.body.data.id;
+  assert.equal(created.body.data.state, "draft");
+
+  const early = await owner.call("POST", `/api/app/properties/${id}/submit`);
+  assert.equal(early.status, 400);
+  assert.ok(early.body.missing.includes("At least one photo"));
+
+  const bad = await owner.upload(Buffer.from("<svg onload=alert(1)>"), "x.svg");
+  assert.equal(bad.status, 400, "non-images are rejected by content");
+
+  const p = await liveListing(owner);
+  assert.equal(p.state, "live");
+  const pub = await client().call("GET", `/api/public/india/properties/${p.slug}`);
+  assert.equal(pub.status, 200);
+  assert.equal(pub.body.data.images.length, 1);
+  assert.equal(pub.body.data.ownerListing, true);
+  assert.equal(pub.body.data.address, undefined, "full address is not public");
+
+  const notes = await owner.call("GET", "/api/app/notifications");
+  assert.ok(notes.body.data.some((n) => n.kind === "property_moderation" && n.title === "Your listing is live"));
+});
+
+test("another user cannot read or edit someone else's listing (404)", async () => {
+  const a = await signup("owner");
+  const b = await signup("owner");
+  const p = (await a.call("POST", "/api/app/properties", listing)).body.data;
+  assert.equal((await b.call("GET", `/api/app/properties/${p.id}`)).status, 404);
+  assert.equal((await b.call("PUT", `/api/app/properties/${p.id}`, { title: "Hacked title here" })).status, 404);
+  assert.equal((await b.call("DELETE", `/api/app/properties/${p.id}`)).status, 404);
+  assert.equal((await b.call("GET", "/api/app/properties")).body.total, 0);
+});
+
+test("editing a live listing hides it until it is approved again", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  const edit = await owner.call("PUT", `/api/app/properties/${p.id}`, { price: 9000000 });
+  assert.equal(edit.status, 200);
+  assert.equal(edit.body.wentBackToDraft, true);
+  assert.equal((await client().call("GET", `/api/public/india/properties/${p.slug}`)).status, 404);
+});
+
+test("admin can request changes with a reason; pause, resume, duplicate and soft delete work", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  assert.equal((await owner.call("POST", `/api/app/properties/${p.id}/pause`)).body.data.state, "paused");
+  assert.equal((await client().call("GET", `/api/public/india/properties/${p.slug}`)).status, 404);
+  assert.equal((await owner.call("POST", `/api/app/properties/${p.id}/resume`)).body.data.state, "live");
+  const dup = await owner.call("POST", `/api/app/properties/${p.id}/duplicate`);
+  assert.equal(dup.status, 201);
+  assert.equal(dup.body.data.state, "draft");
+  assert.equal(dup.body.data.images.length, 1);
+  assert.equal((await owner.call("DELETE", `/api/app/properties/${dup.body.data.id}`)).status, 200);
+  assert.equal((await owner.call("GET", `/api/app/properties/${dup.body.data.id}`)).status, 404);
+
+  const second = (await owner.call("POST", "/api/app/properties", listing)).body.data;
+  const up = await owner.upload(await photo());
+  await owner.call("PUT", `/api/app/properties/${second.id}/media`, { items: [{ kind: "image", url: up.body.data.url }] });
+  await owner.call("POST", `/api/app/properties/${second.id}/submit`);
+  assert.equal((await admin("POST", `/api/admin/properties/${second.id}/moderate`, { action: "changes" })).status, 400, "reason required");
+  assert.equal((await admin("POST", `/api/admin/properties/${second.id}/moderate`, { action: "changes", note: "Add a living room photo" })).status, 200);
+  const after = (await owner.call("GET", `/api/app/properties/${second.id}`)).body.data;
+  assert.equal(after.state, "changes_requested");
+  assert.equal(after.moderationNote, "Add a living room photo");
+});
+
+// ---------------------------------------------------------------- Phase 4
+
+test("enquiry goes to the listing owner only; Broker B cannot read Broker A's lead", async () => {
+  const brokerA = await signup("broker");
+  const brokerB = await signup("broker");
+  const p = await liveListing(brokerA);
+
+  const sent = await enquire(p.slug, { phone: "9822200011" });
+  assert.equal(sent.status, 201);
+
+  const listA = await brokerA.call("GET", "/api/app/leads");
+  assert.equal(listA.body.total, 1);
+  const lead = listA.body.data[0];
+  assert.equal(lead.propertyId, p.id);
+
+  assert.equal((await brokerB.call("GET", "/api/app/leads")).body.total, 0);
+  assert.equal((await brokerB.call("GET", `/api/app/leads/${lead.id}`)).status, 404);
+  assert.equal((await brokerB.call("PATCH", `/api/app/leads/${lead.id}`, { stage: "lost" })).status, 404);
+  assert.equal((await brokerB.call("POST", `/api/app/leads/${lead.id}/notes`, { body: "x" })).status, 404);
+  assert.equal((await brokerB.call("POST", `/api/app/leads/${lead.id}/visits`, { scheduledAt: new Date(Date.now() + 864e5).toISOString() })).status, 404);
+
+  // Duplicate within 30 days merges into the same lead.
+  await enquire(p.slug, { phone: "9822200011", message: "Second try" });
+  const again = await brokerA.call("GET", "/api/app/leads");
+  assert.equal(again.body.total, 1);
+  const detail = await brokerA.call("GET", `/api/app/leads/${lead.id}`);
+  assert.ok(detail.body.data.activities.some((a) => a.kind === "duplicate"));
+});
+
+test("enquiry validation, consent and honeypot", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  const bad = await enquire(p.slug, { phone: "123", consent: false });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.fields.phone && bad.body.fields.consent);
+  const bot = await enquire(p.slug, { website: "spam.example" });
+  assert.equal(bot.status, 201);
+  assert.equal((await owner.call("GET", "/api/app/leads")).body.total, 0, "honeypot creates no lead");
+});
+
+test("CRM: stage, notes, visits, follow-ups and reminders", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  await enquire(p.slug, { phone: "9833300022" });
+  const lead = (await owner.call("GET", "/api/app/leads")).body.data[0];
+
+  await owner.call("POST", `/api/app/leads/${lead.id}/notes`, { kind: "call", body: "Called, wants a visit" });
+  let d = (await owner.call("GET", `/api/app/leads/${lead.id}`)).body.data;
+  assert.equal(d.stage, "contacted", "a call moves a new lead to contacted");
+
+  const at = new Date(Date.now() + 3600_000).toISOString();
+  assert.equal((await owner.call("POST", `/api/app/leads/${lead.id}/visits`, { scheduledAt: at })).status, 201);
+  d = (await owner.call("GET", `/api/app/leads/${lead.id}`)).body.data;
+  assert.equal(d.stage, "visit_scheduled");
+  const visits = (await owner.call("GET", "/api/app/visits")).body.data;
+  assert.equal(visits.length, 1);
+  assert.equal((await owner.call("PATCH", `/api/app/visits/${visits[0].id}`, { status: "completed", outcome: "Liked it" })).status, 200);
+  assert.equal((await owner.call("GET", `/api/app/leads/${lead.id}`)).body.data.stage, "visit_done");
+
+  const due = new Date(Date.now() - 60_000).toISOString();
+  await owner.call("POST", `/api/app/leads/${lead.id}/follow-ups`, { dueAt: due, note: "Share price sheet" });
+  const today = await owner.call("GET", `/api/app/follow-ups?bucket=today&tzOffset=0`);
+  const overdue = await owner.call("GET", `/api/app/follow-ups?bucket=overdue&tzOffset=0`);
+  assert.equal(today.body.data.length + overdue.body.data.length, 1);
+  runReminders();
+  const notes = (await owner.call("GET", "/api/app/notifications")).body.data;
+  assert.ok(notes.some((n) => n.kind === "followup_due"));
+  const fu = [...today.body.data, ...overdue.body.data][0];
+  assert.equal((await owner.call("PATCH", `/api/app/follow-ups/${fu.id}`, { done: true })).status, 200);
+  assert.equal((await owner.call("GET", `/api/app/follow-ups?bucket=done`)).body.data.length, 1);
+
+  const board = await owner.call("GET", "/api/app/leads/board");
+  assert.equal(board.body.data.find((c) => c.stage === "visit_done").leads.length, 1);
+});
+
+test("signed-in buyer sees their enquiry and can save listings", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  const buyer = await signup("buyer");
+  const r = await buyer.call("POST", `/api/public/india/properties/${p.slug}/enquiry`, { name: "Me", phone: buyer.phone, consent: true });
+  assert.equal(r.status, 201);
+  const enq = await buyer.call("GET", "/api/app/enquiries");
+  assert.equal(enq.body.data.length, 1);
+  assert.equal(enq.body.data[0].property.slug, p.slug);
+  assert.equal(enq.body.data[0].phone, undefined, "buyer view has no owner details");
+  assert.equal((await buyer.call("POST", "/api/app/saved", { propertyId: p.id })).status, 201);
+  assert.equal((await buyer.call("GET", "/api/app/saved")).body.data.length, 1);
+  assert.equal((await buyer.call("GET", `/api/app/leads/${enq.body.data[0].id}`)).status, 404, "buyer cannot open the CRM lead");
+});
+
+// ---------------------------------------------------------------- Phase 2 + 7: agency teams
+
+test("agency: invites, round-robin routing, member visibility and removal", async () => {
+  const agency = await signup("agency", { company: "Prime Realty" });
+  const orgId = agency.account.organizations[0].id;
+  const a1 = await signup("agent", { name: "Agent One" });
+  const a2 = await signup("agent", { name: "Agent Two" });
+  const outsider = await signup("agent");
+
+  const links = [];
+  for (const a of [a1, a2]) {
+    const inv = await agency.call("POST", `/api/app/organizations/${orgId}/invitations`, { email: a.account.email, role: "agent" });
+    assert.equal(inv.status, 201);
+    links.push(inv.body.data.link.split("/invite/")[1]);
+  }
+  assert.equal((await outsider.call("POST", `/api/app/invitations/${links[0]}/accept`)).status, 403, "invite is bound to its email");
+  assert.equal((await a1.call("POST", `/api/app/invitations/${links[0]}/accept`)).status, 200);
+  assert.equal((await a2.call("POST", `/api/app/invitations/${links[1]}/accept`)).status, 200);
+  assert.equal((await a1.call("POST", `/api/app/invitations/${links[0]}/accept`)).status, 404, "invite is single-use");
+
+  // Agents cannot change company settings.
+  assert.equal((await a1.call("PATCH", `/api/app/organizations/${orgId}`, { leadRouting: "manual" })).status, 403);
+  assert.equal((await agency.call("PATCH", `/api/app/organizations/${orgId}`, { leadRouting: "round_robin" })).status, 200);
+
+  const p = await liveListing(agency, { organizationId: orgId });
+  await enquire(p.slug, { phone: "9844400001" });
+  await enquire(p.slug, { phone: "9844400002" });
+
+  const l1 = (await a1.call("GET", "/api/app/leads")).body;
+  const l2 = (await a2.call("GET", "/api/app/leads")).body;
+  assert.equal(l1.total, 1, "round robin gives each agent one lead");
+  assert.equal(l2.total, 1);
+  assert.notEqual(l1.data[0].id, l2.data[0].id);
+  assert.equal((await a1.call("GET", `/api/app/leads/${l2.data[0].id}`)).status, 404, "agents see only their own leads");
+  assert.equal((await agency.call("GET", "/api/app/leads")).body.total, 2, "company owner sees all");
+  assert.equal((await outsider.call("GET", "/api/app/leads")).body.total, 0);
+
+  // Agent cannot reassign; owner can.
+  assert.equal((await a1.call("POST", `/api/app/leads/${l1.data[0].id}/assign`, { userId: a1.account.id })).status, 403);
+  assert.equal((await agency.call("POST", `/api/app/leads/${l2.data[0].id}/assign`, { userId: outsider.account.id })).status, 400, "only members can be assigned");
+
+  const perf = await agency.call("GET", `/api/app/organizations/${orgId}/performance`);
+  assert.equal(perf.status, 200);
+  assert.equal(perf.body.data.members.find((m) => m.id === a1.account.id).leads, 1);
+  assert.equal((await a1.call("GET", `/api/app/organizations/${orgId}/performance`)).status, 403);
+
+  // Removing an agent unassigns their leads and ends their access.
+  assert.equal((await agency.call("DELETE", `/api/app/organizations/${orgId}/members/${a1.account.id}`)).status, 200);
+  assert.equal((await a1.call("GET", "/api/app/leads")).body.total, 0);
+  assert.equal((await a1.call("GET", `/api/app/organizations/${orgId}`)).status, 404);
+  const unassigned = await agency.call("GET", "/api/app/leads?assigned=unassigned");
+  assert.equal(unassigned.body.total, 1);
+  assert.equal((await agency.call("DELETE", `/api/app/organizations/${orgId}/members/${agency.account.id}`)).status, 403, "owner cannot be removed");
+});
+
+test("deal and brokerage are tracked for the agency", async () => {
+  const agency = await signup("agency");
+  const orgId = agency.account.organizations[0].id;
+  const p = await liveListing(agency, { organizationId: orgId });
+  await enquire(p.slug, { phone: "9855500001" });
+  const lead = (await agency.call("GET", "/api/app/leads")).body.data[0];
+  assert.equal((await agency.call("POST", `/api/app/leads/${lead.id}/deal`, { dealValue: 8000000, brokerage: 160000 })).status, 200);
+  const deals = await agency.call("GET", `/api/app/organizations/${orgId}/deals`);
+  assert.equal(deals.body.data.totals.brokerage, 160000);
+  assert.equal((await agency.call("GET", `/api/app/leads/${lead.id}`)).body.data.stage, "won");
+});
+
+// ---------------------------------------------------------------- Phase 8
+
+test("developer, channel partner, booking and commission", async () => {
+  const dev = await signup("developer", { company: "Skyline" });
+  const orgId = dev.account.organizations[0].id;
+  const partner = await signup("channel_partner");
+  const stranger = await signup("channel_partner");
+  const buyer = await signup("buyer");
+
+  const proj = await dev.call("POST", `/api/app/organizations/${orgId}/projects`, {
+    name: "Skyline Heights",
+    city: "Pune",
+    priceFrom: 6000000,
+    priceTo: 12000000,
+    partnerCommissionPct: 2,
+  });
+  assert.equal(proj.status, 201);
+  const projectId = proj.body.data.id;
+  const units = await dev.call("POST", `/api/app/projects/${projectId}/units/bulk`, { tower: "A", fromFloor: 1, toFloor: 3, unitsPerFloor: 2, bhk: 2, carpetArea: 900, price: 7000000 });
+  assert.equal(units.body.data.added, 6);
+
+  assert.equal((await dev.call("POST", `/api/app/organizations/${orgId}/partners`, { identifier: buyer.account.email })).status, 404, "only partner accounts");
+  assert.equal((await dev.call("POST", `/api/app/organizations/${orgId}/partners`, { identifier: partner.account.email })).status, 201);
+
+  const devs = await partner.call("GET", "/api/app/partner/developers");
+  assert.equal(devs.body.data[0].projects[0].id, projectId);
+
+  assert.equal((await stranger.call("POST", "/api/app/partner/leads", { projectId, name: "Kiran", phone: "9866600001" })).status, 400);
+  const reg = await partner.call("POST", "/api/app/partner/leads", { projectId, name: "Kiran", phone: "9866600001" });
+  assert.equal(reg.status, 201);
+  assert.equal((await partner.call("POST", "/api/app/partner/leads", { projectId, name: "Kiran", phone: "9866600001" })).status, 409, "first registration wins");
+
+  const devLeads = (await dev.call("GET", "/api/app/leads")).body;
+  assert.equal(devLeads.total, 1);
+  assert.equal(devLeads.data[0].fromPartner, true);
+
+  const unitList = (await dev.call("GET", `/api/app/projects/${projectId}/units`)).body.data;
+  const book = await dev.call("POST", `/api/app/projects/${projectId}/bookings`, { unitId: unitList[0].id, leadId: reg.body.data.id, amount: 7000000 });
+  assert.equal(book.status, 201);
+  assert.equal((await dev.call("POST", `/api/app/projects/${projectId}/bookings`, { unitId: unitList[0].id, buyerName: "X", amount: 1 })).status, 409, "unit already booked");
+
+  const comm = await partner.call("GET", "/api/app/partner/commissions");
+  assert.equal(comm.body.data.commissions.length, 1);
+  assert.equal(comm.body.data.commissions[0].amount, 140000);
+  assert.equal(comm.body.data.totals.pending, 140000);
+
+  const devComm = (await dev.call("GET", `/api/app/organizations/${orgId}/commissions`)).body.data;
+  assert.equal((await dev.call("PATCH", `/api/app/organizations/${orgId}/commissions/${devComm[0].id}`, { status: "paid" })).status, 200);
+  assert.equal((await partner.call("GET", "/api/app/partner/commissions")).body.data.totals.paid, 140000);
+
+  // The partner cannot open the developer's projects or units directly.
+  assert.equal((await partner.call("GET", `/api/app/projects/${projectId}/units`)).status, 404);
+  assert.equal((await partner.call("GET", `/api/app/leads/${reg.body.data.id}`)).status, 200, "partner sees the lead they registered");
+
+  const ov = (await dev.call("GET", "/api/app/analytics/overview")).body.data;
+  assert.equal(ov.developer.projects, 1);
+  assert.equal(ov.developer.bookings.n, 1);
+});
+
+// ---------------------------------------------------------------- Phase 6 + 9
+
+test("analytics overview counts real rows", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  await client().call("POST", `/api/public/india/properties/${p.slug}/view`);
+  await client().call("POST", `/api/public/india/properties/${p.slug}/view`);
+  await enquire(p.slug, { phone: "9877700001" });
+  const ov = (await owner.call("GET", "/api/app/analytics/overview")).body.data;
+  assert.equal(ov.listings.live, 1);
+  assert.equal(ov.listings.views, 1, "same visitor counts once a day");
+  assert.equal(ov.leads.total, 1);
+  assert.equal(ov.series.at(-1).leads, 1);
+});
+
+test("admin: verification, reports, suspension and audit log", async () => {
+  const agent = await signup("agent");
+  const v = await agent.call("POST", "/api/app/verification", { reraNumber: "P52100012345", reraState: "Maharashtra" });
+  assert.equal(v.status, 201);
+  assert.equal((await agent.call("POST", "/api/app/verification", { reraNumber: "P52100012345" })).status, 409);
+  const list = await admin("GET", "/api/admin/verifications");
+  const req = list.body.data.find((r) => r.user_id === agent.account.id);
+  assert.equal((await admin("POST", `/api/admin/verifications/${req.id}`, { action: "approve" })).status, 200);
+  assert.equal((await agent.call("GET", "/api/account/me")).body.data.verified, true);
+
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  assert.equal((await client().call("POST", `/api/public/india/properties/${p.slug}/report`, { reason: "already_sold" })).status, 201);
+  const reports = await admin("GET", "/api/admin/reports");
+  assert.ok(reports.body.data.some((r) => r.property_id === p.id));
+
+  assert.equal((await admin("PATCH", `/api/admin/users/${owner.account.id}`, { status: "suspended" })).status, 200);
+  assert.equal((await owner.call("GET", "/api/account/me")).status, 401, "suspension ends sessions");
+  assert.equal((await client().call("GET", `/api/public/india/properties/${p.slug}`)).status, 404, "suspended owner's listing is hidden");
+
+  const auditRows = await admin("GET", "/api/admin/audit?action=user.");
+  assert.ok(auditRows.body.data.some((a) => a.action === "user.suspended" && a.entity_id === owner.account.id));
+  assert.equal((await owner.call("GET", "/api/admin/overview")).status, 401, "public accounts cannot use admin routes");
+});

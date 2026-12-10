@@ -110,6 +110,363 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    id: "002_platform",
+    up(db) {
+      // ---------- organizations (agency / developer) and teams
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS organizations (
+          id TEXT PRIMARY KEY,
+          type TEXT NOT NULL CHECK (type IN ('agency','developer')),
+          name TEXT NOT NULL,
+          website TEXT NOT NULL DEFAULT '',
+          rera_number TEXT NOT NULL DEFAULT '',
+          gst_number TEXT NOT NULL DEFAULT '',
+          city TEXT NOT NULL DEFAULT '',
+          address TEXT NOT NULL DEFAULT '',
+          about TEXT NOT NULL DEFAULT '',
+          logo_url TEXT NOT NULL DEFAULT '',
+          lead_routing TEXT NOT NULL DEFAULT 'listing_owner',
+          routing_cursor INTEGER NOT NULL DEFAULT 0,
+          verified_at TEXT,
+          created_by TEXT REFERENCES users(id),
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          deleted_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS organization_members (
+          organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK (role IN ('owner','admin','manager','agent')),
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','removed')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (organization_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_members_user ON organization_members (user_id, status);
+
+        CREATE TABLE IF NOT EXISTS invitations (
+          id TEXT PRIMARY KEY,
+          organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          email TEXT NOT NULL DEFAULT '',
+          phone TEXT NOT NULL DEFAULT '',
+          role TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          invited_by TEXT REFERENCES users(id),
+          expires_at TEXT NOT NULL,
+          accepted_at TEXT,
+          accepted_by TEXT,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_invitations_org ON invitations (organization_id);
+      `);
+      addColumn(db, "users", "active_role", "TEXT");
+      addColumn(db, "user_profiles", "verified_at", "TEXT");
+
+      // ---------- properties: ownership, details, location, moderation
+      const propCols = {
+        owner_user_id: "TEXT REFERENCES users(id)",
+        organization_id: "TEXT REFERENCES organizations(id)",
+        project_id: "TEXT",
+        listed_by: "TEXT NOT NULL DEFAULT 'admin'",
+        purpose: "TEXT NOT NULL DEFAULT 'sale'",
+        category: "TEXT NOT NULL DEFAULT 'residential'",
+        bhk: "INTEGER",
+        balconies: "INTEGER",
+        furnishing: "TEXT NOT NULL DEFAULT ''",
+        floor_no: "INTEGER",
+        total_floors: "INTEGER",
+        facing: "TEXT NOT NULL DEFAULT ''",
+        carpet_area: "REAL",
+        super_area: "REAL",
+        plot_area: "REAL",
+        area_unit: "TEXT NOT NULL DEFAULT 'sqft'",
+        price_negotiable: "INTEGER NOT NULL DEFAULT 0",
+        maintenance: "REAL",
+        deposit: "REAL",
+        possession: "TEXT NOT NULL DEFAULT ''",
+        property_age: "TEXT NOT NULL DEFAULT ''",
+        locality: "TEXT NOT NULL DEFAULT ''",
+        address: "TEXT NOT NULL DEFAULT ''",
+        pincode: "TEXT NOT NULL DEFAULT ''",
+        latitude: "REAL",
+        longitude: "REAL",
+        video_url: "TEXT NOT NULL DEFAULT ''",
+        cover_url: "TEXT NOT NULL DEFAULT ''",
+        moderation_status: "TEXT NOT NULL DEFAULT 'approved'",
+        moderation_note: "TEXT NOT NULL DEFAULT ''",
+        submitted_at: "TEXT",
+        approved_at: "TEXT",
+        paused: "INTEGER NOT NULL DEFAULT 0",
+        views: "INTEGER NOT NULL DEFAULT 0",
+        created_by: "TEXT",
+        deleted_at: "TEXT",
+      };
+      for (const [c, d] of Object.entries(propCols)) addColumn(db, "properties", c, d);
+
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_properties_owner ON properties (owner_user_id, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_properties_org ON properties (organization_id, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_properties_moderation ON properties (moderation_status, submitted_at);
+
+        CREATE TABLE IF NOT EXISTS property_media (
+          id TEXT PRIMARY KEY,
+          property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK (kind IN ('image','floor_plan','document')),
+          url TEXT NOT NULL,
+          caption TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_property_media ON property_media (property_id, kind, sort_order);
+
+        CREATE TABLE IF NOT EXISTS moderation_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+          actor_id TEXT,
+          action TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_moderation_property ON moderation_events (property_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS property_views (
+          property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+          day TEXT NOT NULL,
+          visitor_hash TEXT NOT NULL,
+          PRIMARY KEY (property_id, day, visitor_hash)
+        );
+
+        CREATE TABLE IF NOT EXISTS saved_properties (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (user_id, property_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS property_reports (
+          id TEXT PRIMARY KEY,
+          property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+          reporter_user_id TEXT,
+          reason TEXT NOT NULL,
+          details TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved','dismissed')),
+          resolution_note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          resolved_at TEXT
+        );
+      `);
+
+      // ---------- leads CRM
+      const leadCols = {
+        property_id: "TEXT REFERENCES properties(id) ON DELETE SET NULL",
+        project_id: "TEXT",
+        owner_user_id: "TEXT REFERENCES users(id)",
+        organization_id: "TEXT REFERENCES organizations(id)",
+        assigned_to: "TEXT REFERENCES users(id)",
+        buyer_user_id: "TEXT REFERENCES users(id)",
+        partner_user_id: "TEXT REFERENCES users(id)",
+        stage: "TEXT NOT NULL DEFAULT 'new'",
+        budget: "TEXT NOT NULL DEFAULT ''",
+        next_follow_up_at: "TEXT",
+        updated_at: "TEXT",
+        deleted_at: "TEXT",
+      };
+      for (const [c, d] of Object.entries(leadCols)) addColumn(db, "leads", c, d);
+
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_leads_owner ON leads (owner_user_id, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_leads_assigned ON leads (assigned_to, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_leads_org ON leads (organization_id, deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_leads_partner ON leads (partner_user_id);
+        CREATE INDEX IF NOT EXISTS idx_leads_buyer ON leads (buyer_user_id);
+        CREATE INDEX IF NOT EXISTS idx_leads_dupe ON leads (phone, property_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS lead_activities (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+          actor_id TEXT,
+          kind TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          meta TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_lead_activities ON lead_activities (lead_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS site_visits (
+          id TEXT PRIMARY KEY,
+          lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+          property_id TEXT,
+          scheduled_at TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','completed','cancelled','no_show')),
+          notes TEXT NOT NULL DEFAULT '',
+          outcome TEXT NOT NULL DEFAULT '',
+          assigned_to TEXT REFERENCES users(id),
+          created_by TEXT,
+          reminded_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_site_visits ON site_visits (assigned_to, scheduled_at);
+
+        CREATE TABLE IF NOT EXISTS follow_ups (
+          id TEXT PRIMARY KEY,
+          lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+          due_at TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          done_at TEXT,
+          assigned_to TEXT REFERENCES users(id),
+          created_by TEXT,
+          notified_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_follow_ups ON follow_ups (assigned_to, done_at, due_at);
+
+        -- ---------- notifications
+        CREATE TABLE IF NOT EXISTS notifications (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          link TEXT NOT NULL DEFAULT '',
+          read_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, read_at, created_at);
+
+        CREATE TABLE IF NOT EXISTS notification_preferences (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          email INTEGER NOT NULL DEFAULT 1,
+          sms INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (user_id, kind)
+        );
+
+        -- ---------- developer projects, inventory, bookings
+        CREATE TABLE IF NOT EXISTS projects (
+          id TEXT PRIMARY KEY,
+          organization_id TEXT NOT NULL REFERENCES organizations(id),
+          name TEXT NOT NULL,
+          city TEXT NOT NULL DEFAULT '',
+          locality TEXT NOT NULL DEFAULT '',
+          address TEXT NOT NULL DEFAULT '',
+          rera_number TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'under_construction' CHECK (status IN ('upcoming','under_construction','ready')),
+          possession_date TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          price_from REAL,
+          price_to REAL,
+          amenities TEXT NOT NULL DEFAULT '[]',
+          cover_url TEXT NOT NULL DEFAULT '',
+          partner_commission_pct REAL NOT NULL DEFAULT 0,
+          created_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          deleted_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_projects_org ON projects (organization_id, deleted_at);
+
+        CREATE TABLE IF NOT EXISTS project_units (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          tower TEXT NOT NULL DEFAULT '',
+          floor_no INTEGER,
+          unit_no TEXT NOT NULL,
+          bhk INTEGER,
+          carpet_area REAL,
+          price REAL,
+          status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available','hold','booked','sold')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (project_id, tower, unit_no)
+        );
+
+        CREATE TABLE IF NOT EXISTS bookings (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id),
+          unit_id TEXT REFERENCES project_units(id),
+          lead_id TEXT REFERENCES leads(id),
+          partner_user_id TEXT REFERENCES users(id),
+          buyer_name TEXT NOT NULL,
+          buyer_phone TEXT NOT NULL DEFAULT '',
+          amount REAL NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'booked' CHECK (status IN ('booked','cancelled')),
+          booked_at TEXT NOT NULL DEFAULT (date('now')),
+          created_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_bookings_project ON bookings (project_id);
+
+        -- ---------- channel partners
+        CREATE TABLE IF NOT EXISTS channel_partners (
+          organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+          partner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','removed')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (organization_id, partner_user_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS commissions (
+          id TEXT PRIMARY KEY,
+          booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+          organization_id TEXT NOT NULL REFERENCES organizations(id),
+          partner_user_id TEXT NOT NULL REFERENCES users(id),
+          amount REAL NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','paid','cancelled')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        -- agency brokerage on closed deals
+        CREATE TABLE IF NOT EXISTS deals (
+          id TEXT PRIMARY KEY,
+          lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+          organization_id TEXT,
+          agent_user_id TEXT,
+          deal_value REAL NOT NULL DEFAULT 0,
+          brokerage REAL NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','received')),
+          closed_at TEXT NOT NULL DEFAULT (date('now')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        -- ---------- verification of agents / companies (RERA)
+        CREATE TABLE IF NOT EXISTS verification_requests (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          organization_id TEXT,
+          kind TEXT NOT NULL DEFAULT 'rera',
+          details TEXT NOT NULL DEFAULT '{}',
+          document_url TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+          review_note TEXT NOT NULL DEFAULT '',
+          reviewed_by TEXT,
+          reviewed_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+
+      // Existing company accounts get their organization now.
+      const companies = db
+        .prepare(
+          `SELECT u.id, r.role, p.company_name, p.company_website, p.rera_number, p.gst_number, p.city, u.name
+           FROM users u JOIN user_roles r ON r.user_id = u.id LEFT JOIN user_profiles p ON p.user_id = u.id
+           WHERE r.role IN ('agency','developer')
+             AND NOT EXISTS (SELECT 1 FROM organization_members m WHERE m.user_id = u.id)`
+        )
+        .all();
+      for (const c of companies) {
+        const orgId = `org_${c.id}`;
+        db.prepare(
+          `INSERT INTO organizations (id, type, name, website, rera_number, gst_number, city, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(orgId, c.role, c.company_name || c.name, c.company_website || "", c.rera_number || "", c.gst_number || "", c.city || "", c.id);
+        db.prepare("INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')").run(orgId, c.id);
+      }
+    },
+  },
 ];
 
 export function runMigrations(db) {

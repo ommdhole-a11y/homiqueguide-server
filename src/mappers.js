@@ -1,5 +1,12 @@
+import db from "./db.js";
+
+const mediaStmt = () =>
+  db.prepare("SELECT kind, url, caption FROM property_media WHERE property_id = ? ORDER BY sort_order, created_at");
+
 export function mapProperty(row) {
   if (!row) return null;
+  const media = row.owner_user_id || row.organization_id || row.cover_url ? mediaStmt().all(row.id) : [];
+  const images = media.filter((m) => m.kind === "image").map(({ url, caption }) => ({ url, caption }));
   let amenities = [];
   try {
     amenities = JSON.parse(row.amenities || "[]");
@@ -23,6 +30,34 @@ export function mapProperty(row) {
     bedrooms: row.bedrooms,
     bathrooms: row.bathrooms,
     amenities,
+    // Listing details added for owner/agent listings (Phase 3).
+    purpose: row.purpose || "sale",
+    category: row.category || "residential",
+    bhk: row.bhk ?? row.bedrooms ?? null,
+    locality: row.locality || "",
+    pincode: row.pincode || "",
+    furnishing: row.furnishing || "",
+    floorNo: row.floor_no ?? null,
+    totalFloors: row.total_floors ?? null,
+    facing: row.facing || "",
+    carpetArea: row.carpet_area ?? null,
+    superArea: row.super_area ?? null,
+    plotArea: row.plot_area ?? null,
+    areaUnit: row.area_unit || "sqft",
+    priceNegotiable: Boolean(row.price_negotiable),
+    maintenance: row.maintenance ?? null,
+    deposit: row.deposit ?? null,
+    possession: row.possession || "",
+    propertyAge: row.property_age || "",
+    latitude: row.latitude ?? null,
+    longitude: row.longitude ?? null,
+    videoUrl: row.video_url || "",
+    coverUrl: row.cover_url || images[0]?.url || "",
+    images,
+    floorPlans: media.filter((m) => m.kind === "floor_plan").map(({ url, caption }) => ({ url, caption })),
+    listedBy: row.listed_by || "admin",
+    ownerListing: Boolean(row.owner_user_id || row.organization_id),
+    moderationStatus: row.moderation_status || "approved",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

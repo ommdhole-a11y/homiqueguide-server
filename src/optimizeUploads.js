@@ -34,8 +34,27 @@ export async function optimizeUploads() {
   }
 
   const used = new Set();
-  for (const r of db.prepare("SELECT image_url, mobile_image_url FROM banners").all()) {
-    for (const url of [r.image_url, r.mobile_image_url]) {
+  // Every column that can point at an upload. A file is kept if any row uses it.
+  const SOURCES = [
+    "SELECT image_url AS u FROM banners",
+    "SELECT mobile_image_url AS u FROM banners",
+    "SELECT url AS u FROM property_media",
+    "SELECT cover_url AS u FROM properties",
+    "SELECT logo_url AS u FROM organizations",
+    "SELECT cover_url AS u FROM projects",
+    "SELECT document_url AS u FROM verification_requests",
+    "SELECT avatar_url AS u FROM user_profiles",
+  ];
+  const urls = [];
+  for (const sql of SOURCES) {
+    try {
+      for (const r of db.prepare(sql).all()) urls.push(r.u);
+    } catch {
+      // table not created yet
+    }
+  }
+  {
+    for (const url of urls) {
       const m = /^\/uploads\/([A-Za-z0-9_-]+)\.(\w+)$/.exec(url || "");
       if (!m) continue;
       used.add(`${m[1]}.${m[2]}`);
@@ -45,7 +64,8 @@ export async function optimizeUploads() {
   let removed = 0;
   for (const name of fs.readdirSync(uploadsDir)) {
     const full = path.join(uploadsDir, name);
-    if (used.has(name) || Date.now() - fs.statSync(full).mtimeMs < DAY) continue;
+    // Keep a week of grace: a listing draft may be saved days after upload.
+    if (used.has(name) || Date.now() - fs.statSync(full).mtimeMs < 7 * DAY) continue;
     fs.rmSync(full, { force: true });
     removed += 1;
   }

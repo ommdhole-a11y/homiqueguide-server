@@ -3,6 +3,12 @@ import db from "../db.js";
 import { mapProperty, mapFaq, mapSeoPage, mapSettings, mapBanner } from "../mappers.js";
 import { normalizeRegion } from "../middleware/auth.js";
 import { createLead } from "./leads.js";
+import crypto from "crypto";
+import { nanoid } from "nanoid";
+import { rateLimit, clientIp, userAgent, audit } from "../lib/security.js";
+import { normalizeEmail, normalizePhone, cleanString } from "../lib/validate.js";
+import { loadAccount } from "../lib/accounts.js";
+import { createListingLead } from "../lib/leads.js";
 
 const router = Router();
 
@@ -19,11 +25,11 @@ router.get("/:region/properties", requireRegion, (req, res) => {
   const includeAll = req.query.all === "true";
   const rows = includeAll
     ? db
-        .prepare("SELECT * FROM properties WHERE region = ? ORDER BY updated_at DESC")
+        .prepare("SELECT * FROM properties WHERE region = ? AND deleted_at IS NULL ORDER BY updated_at DESC")
         .all(req.region)
     : db
         .prepare(
-          "SELECT * FROM properties WHERE region = ? AND status = 'Active' ORDER BY updated_at DESC"
+          "SELECT * FROM properties WHERE region = ? AND status = 'Active' AND deleted_at IS NULL ORDER BY updated_at DESC"
         )
         .all(req.region);
   res.json({ data: rows.map(mapProperty) });
@@ -32,7 +38,7 @@ router.get("/:region/properties", requireRegion, (req, res) => {
 router.get("/:region/properties/:slug", requireRegion, (req, res) => {
   const row = db
     .prepare(
-      "SELECT * FROM properties WHERE region = ? AND slug = ? AND status IN ('Active', 'Pending', 'Sold')"
+      "SELECT * FROM properties WHERE region = ? AND slug = ? AND status IN ('Active', 'Pending', 'Sold') AND deleted_at IS NULL"
     )
     .get(req.region, req.params.slug);
   if (!row) return res.status(404).json({ error: "Property not found." });
@@ -98,6 +104,76 @@ router.post("/:region/leads", requireRegion, (req, res) => {
   }
 
   res.status(201).json({ data: result.data, message: "Lead submitted successfully." });
+});
+
+// ---------------------------------------------------------------- listing engagement (Phase 4)
+
+const limitEnquiry = rateLimit({ name: "public-enquiry", limit: 10, windowMs: 60 * 60_000 });
+const limitView = rateLimit({ name: "public-view", limit: 120, windowMs: 60 * 60_000 });
+const limitReport = rateLimit({ name: "public-report", limit: 5, windowMs: 60 * 60_000 });
+
+function liveListing(region, slug) {
+  return db
+    .prepare("SELECT * FROM properties WHERE region = ? AND slug = ? AND status = 'Active' AND deleted_at IS NULL AND paused = 0")
+    .get(region, slug);
+}
+
+// Enquiry / site-visit request from a property page. The lead goes to the
+// listing's owner or company; the visitor's phone is never shown publicly.
+router.post("/:region/properties/:slug/enquiry", requireRegion, limitEnquiry, loadAccount, (req, res) => {
+  const property = liveListing(req.region, req.params.slug);
+  if (!property) return res.status(404).json({ error: "This listing is no longer available." });
+  const b = req.body || {};
+  if (b.website) return res.status(201).json({ message: "Thanks! The owner will contact you soon." }); // honeypot
+  const name = cleanString(b.name, 80);
+  const phone = normalizePhone(b.phone);
+  const email = b.email ? normalizeEmail(b.email) : "";
+  const errors = {};
+  if (name.length < 2) errors.name = "Enter your name.";
+  if (!phone) errors.phone = "Enter a valid mobile number.";
+  if (b.email && !email) errors.email = "Enter a valid email.";
+  if (b.consent !== true) errors.consent = "Please agree to be contacted about this property.";
+  if (Object.keys(errors).length) return res.status(400).json({ error: "Please fix the highlighted fields.", fields: errors });
+
+  const wantsVisit = Boolean(b.wantsVisit);
+  const when = b.preferredDate && Number.isFinite(Date.parse(b.preferredDate)) ? new Date(b.preferredDate).toISOString().slice(0, 10) : "";
+  const message = [cleanString(b.message, 1000), wantsVisit ? `Requested a site visit${when ? ` on ${when}` : ""}.` : ""].filter(Boolean).join(" ");
+  const { lead, duplicate } = createListingLead({
+    property,
+    name,
+    email,
+    phone,
+    message,
+    source: wantsVisit ? "site_visit_request" : "property_enquiry",
+    buyerUserId: req.account?.id || null,
+    region: req.region,
+    interest: property.purpose === "rent" ? "renting" : "buying",
+  });
+  audit(req, "lead.enquiry", { actorId: req.account?.id || null, entity: "lead", entityId: lead.id, meta: { property: property.id, duplicate } });
+  res.status(201).json({ message: "Thanks! Your enquiry was sent. The owner or agent will contact you soon." });
+});
+
+// Counts one view per visitor per listing per day (no cookies, hashed IP+UA).
+router.post("/:region/properties/:slug/view", requireRegion, limitView, (req, res) => {
+  const property = liveListing(req.region, req.params.slug);
+  if (!property) return res.status(204).end();
+  const day = new Date().toISOString().slice(0, 10);
+  const visitor = crypto.createHash("sha256").update(`${clientIp(req)}|${userAgent(req)}|${day}`).digest("hex").slice(0, 32);
+  const r = db.prepare("INSERT OR IGNORE INTO property_views (property_id, day, visitor_hash) VALUES (?, ?, ?)").run(property.id, day, visitor);
+  if (r.changes) db.prepare("UPDATE properties SET views = views + 1 WHERE id = ?").run(property.id);
+  res.status(204).end();
+});
+
+const REPORT_REASONS = ["wrong_details", "already_sold", "fake_listing", "wrong_price", "spam", "other"];
+router.post("/:region/properties/:slug/report", requireRegion, limitReport, loadAccount, (req, res) => {
+  const property = liveListing(req.region, req.params.slug);
+  if (!property) return res.status(404).json({ error: "Listing not found." });
+  const reason = String(req.body?.reason || "");
+  if (!REPORT_REASONS.includes(reason)) return res.status(400).json({ error: "Choose a reason." });
+  db.prepare("INSERT INTO property_reports (id, property_id, reporter_user_id, reason, details) VALUES (?, ?, ?, ?, ?)").run(
+    nanoid(), property.id, req.account?.id || null, reason, cleanString(req.body?.details, 1000)
+  );
+  res.status(201).json({ message: "Thanks. Our team will review this listing." });
 });
 
 export default router;
