@@ -18,6 +18,12 @@ export const BANNER_PLACEMENTS = [
   "plots",
   "projects",
   "post-property",
+  // Homepage sections below the hero
+  "showcase",
+  "card-buy",
+  "card-rent",
+  "card-commercial",
+  "card-list",
 ];
 
 const isImageUrl = (v) => /^(\/uploads\/[A-Za-z0-9_.-]+|https:\/\/\S+)$/.test(v || "");
