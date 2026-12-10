@@ -12,7 +12,7 @@ import publicRoutes from "./routes/public.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import bannerRoutes from "./routes/banners.js";
 import uploadRoutes from "./routes/uploads.js";
-import { securityHeaders, rateLimit, isProduction } from "./lib/security.js";
+import { securityHeaders, rateLimit, isProduction, isTrustedServer } from "./lib/security.js";
 
 export function createApp() {
   const app = express();
@@ -42,7 +42,7 @@ export function createApp() {
   app.use(express.json({ limit: "1mb" }));
 
   // Broad per-IP ceiling for the whole API; tighter limits sit on auth routes.
-  app.use("/api", rateLimit({ name: "api", limit: 600, windowMs: 60_000 }));
+  app.use("/api", rateLimit({ name: "api", limit: 600, windowMs: 60_000, skip: isTrustedServer }));
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, service: "homiqueguide-server", regions: ["India", "UK", "US"] });

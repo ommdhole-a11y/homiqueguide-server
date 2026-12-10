@@ -90,8 +90,17 @@ setInterval(() => {
   for (const [k, b] of buckets) if (b.reset <= now) buckets.delete(k);
 }, 60_000).unref();
 
-export function rateLimit({ name, limit, windowMs, key = (req) => clientIp(req) }) {
+// Our own servers (the Next.js sites render pages by calling this API) all
+// share one IP, so they can skip the broad API limit. Set RATE_LIMIT_SKIP_IPS.
+export function isTrustedServer(req) {
+  const ip = clientIp(req).replace(/^::ffff:/, "");
+  const list = ["127.0.0.1", "::1", ...(process.env.RATE_LIMIT_SKIP_IPS || "").split(",").map((s) => s.trim())];
+  return list.filter(Boolean).includes(ip);
+}
+
+export function rateLimit({ name, limit, windowMs, key = (req) => clientIp(req), skip }) {
   return (req, res, next) => {
+    if (skip?.(req)) return next();
     const r = hit(`${name}:${key(req)}`, limit, windowMs);
     if (!r.allowed) {
       res.setHeader("Retry-After", String(r.retryAfter));
