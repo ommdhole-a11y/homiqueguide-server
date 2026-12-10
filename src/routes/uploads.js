@@ -45,6 +45,24 @@ async function toWebp(input, width) {
     .toBuffer({ resolveWithObject: true });
 }
 
+// Writes <id>.webp plus its smaller copies; returns the main file's details.
+export async function saveAsWebp(input, id = nanoid(16)) {
+  const written = [];
+  try {
+    const main = await toWebp(input, MAX_WIDTH);
+    const files = [[`${id}.webp`, main.data]];
+    for (const w of VARIANT_WIDTHS) files.push([`${id}-${w}.webp`, (await toWebp(main.data, w)).data]);
+    for (const [name, data] of files) {
+      fs.writeFileSync(path.join(uploadsDir, name), data);
+      written.push(name);
+    }
+    return { url: `/uploads/${id}.webp`, width: main.info.width, height: main.info.height, size: main.data.length };
+  } catch (e) {
+    for (const name of written) fs.rm(path.join(uploadsDir, name), { force: true }, () => {});
+    throw e;
+  }
+}
+
 router.post("/", requireAuth, (req, res) => {
   upload.single("file")(req, res, async (err) => {
     if (err) {
@@ -56,27 +74,10 @@ router.post("/", requireAuth, (req, res) => {
       return res.status(400).json({ error: "Only JPG, PNG, WebP, AVIF or GIF images are allowed." });
     }
 
-    const id = nanoid(16);
-    const written = [];
     try {
-      const main = await toWebp(req.file.buffer, MAX_WIDTH);
-      const files = [[`${id}.webp`, main.data]];
-      for (const w of VARIANT_WIDTHS) files.push([`${id}-${w}.webp`, (await toWebp(main.data, w)).data]);
-      for (const [name, data] of files) {
-        fs.writeFileSync(path.join(uploadsDir, name), data);
-        written.push(name);
-      }
-      res.status(201).json({
-        data: {
-          url: `/uploads/${id}.webp`,
-          width: main.info.width,
-          height: main.info.height,
-          size: main.data.length,
-          originalSize: req.file.size,
-        },
-      });
+      const saved = await saveAsWebp(req.file.buffer);
+      res.status(201).json({ data: { ...saved, originalSize: req.file.size } });
     } catch {
-      for (const name of written) fs.rm(path.join(uploadsDir, name), { force: true }, () => {});
       res.status(400).json({ error: "This image could not be processed. Please try another file." });
     }
   });

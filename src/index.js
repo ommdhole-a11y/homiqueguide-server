@@ -13,6 +13,7 @@ import publicRoutes from "./routes/public.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import bannerRoutes from "./routes/banners.js";
 import uploadRoutes from "./routes/uploads.js";
+import { optimizeUploads } from "./optimizeUploads.js";
 
 const userCount = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
 if (userCount === 0) {
@@ -81,4 +82,5 @@ app.use((err, _req, res, _next) => {
 
 app.listen(port, () => {
   console.log(`HomiqueGuide API running on http://localhost:${port}`);
+  optimizeUploads().catch((e) => console.error("Upload optimisation failed:", e.message));
 });
