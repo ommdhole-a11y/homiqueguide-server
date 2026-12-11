@@ -18,7 +18,9 @@ if (userCount === 0) {
 const port = Number(process.env.PORT) || 4000;
 createApp().listen(port, () => {
   console.log(`HomiqueGuide API running on http://localhost:${port}`);
-  optimizeUploads().catch((e) => console.error("Upload optimisation failed:", e.message));
+  const sweep = () => optimizeUploads().catch((e) => console.error("Upload optimisation failed:", e.message));
+  sweep();
+  setInterval(sweep, 24 * 60 * 60_000).unref();
   // Follow-up and site-visit reminders (Phase 5).
   const tick = () => {
     try {

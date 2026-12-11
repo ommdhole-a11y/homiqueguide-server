@@ -49,6 +49,23 @@ export function mapProperty(row) {
     deposit: row.deposit ?? null,
     possession: row.possession || "",
     propertyAge: row.property_age || "",
+    // New-project listings (purpose "project").
+    priceMax: row.price_max ?? null,
+    areaMax: row.area_max ?? null,
+    reraNumber: row.rera_number || "",
+    projectStatus: row.project_status || "",
+    possessionDate: row.possession_date || "",
+    configurations: (() => {
+      try {
+        return JSON.parse(row.configurations || "[]");
+      } catch {
+        return [];
+      }
+    })(),
+    totalUnits: row.total_units ?? null,
+    totalTowers: row.total_towers ?? null,
+    projectArea: row.project_area ?? null,
+    builderName: row.builder_name || "",
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
     videoUrl: row.video_url || "",

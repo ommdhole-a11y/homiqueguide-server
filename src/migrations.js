@@ -467,6 +467,37 @@ export const MIGRATIONS = [
       }
     },
   },
+  {
+    // New-project listings next to sale and rent, unit ranges, and a record of
+    // every stored image so unused ones can be removed from any storage.
+    id: "003_listing_types_and_media",
+    up(db) {
+      const cols = {
+        price_max: "REAL",
+        area_max: "REAL",
+        rera_number: "TEXT NOT NULL DEFAULT ''",
+        project_status: "TEXT NOT NULL DEFAULT ''",
+        possession_date: "TEXT NOT NULL DEFAULT ''",
+        configurations: "TEXT NOT NULL DEFAULT '[]'",
+        total_units: "INTEGER",
+        total_towers: "INTEGER",
+        project_area: "REAL",
+        builder_name: "TEXT NOT NULL DEFAULT ''",
+      };
+      for (const [c, d] of Object.entries(cols)) addColumn(db, "properties", c, d);
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_properties_purpose ON properties (region, purpose, status);
+        CREATE TABLE IF NOT EXISTS media_files (
+          key TEXT PRIMARY KEY,
+          scope TEXT NOT NULL,
+          bytes INTEGER NOT NULL DEFAULT 0,
+          created_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_files_created ON media_files (created_at);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db) {

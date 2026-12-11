@@ -1,14 +1,15 @@
 import fs from "fs";
 import path from "path";
 import db, { uploadsDir } from "./db.js";
-import { saveAsWebp, VARIANT_WIDTHS } from "./routes/uploads.js";
+import { saveAsWebp, VARIANT_WIDTHS, variantKeys } from "./routes/uploads.js";
+import { keyFromUrl, removeFiles } from "./lib/storage.js";
 
 const LEGACY = /^\/uploads\/([A-Za-z0-9_-]+)\.(jpg|png|avif)$/;
 const DAY = 24 * 60 * 60 * 1000;
 
-// Runs once at startup: banners uploaded before WebP conversion existed are
-// converted (with their smaller copies), and files nothing uses any more are
-// removed once they are a day old (younger ones may belong to an open form).
+// Runs at startup and then daily: banners uploaded before WebP conversion
+// existed are converted (with their smaller copies), and files nothing uses
+// any more are removed once they are a week old (a draft may still use them).
 export async function optimizeUploads() {
   const columns = ["image_url", "mobile_image_url"];
   const rows = db.prepare("SELECT id, image_url, mobile_image_url FROM banners").all();
@@ -23,7 +24,7 @@ export async function optimizeUploads() {
       if (!converted.has(url) && !fs.existsSync(file)) continue;
       try {
         if (!converted.has(url)) {
-          converted.set(url, (await saveAsWebp(fs.readFileSync(file), m[1])).url);
+          converted.set(url, (await saveAsWebp(fs.readFileSync(file), { scope: "banners", id: m[1] })).url);
           fs.rmSync(file, { force: true }); // the WebP copy replaces it
         }
         db.prepare(`UPDATE banners SET ${col} = ? WHERE id = ?`).run(converted.get(url), row.id);
@@ -62,8 +63,25 @@ export async function optimizeUploads() {
     }
   }
   let removed = 0;
+  // Stored images (local folders or R2), tracked in media_files.
+  const usedKeys = new Set(urls.map(keyFromUrl).filter(Boolean));
+  const stale = db
+    .prepare("SELECT key FROM media_files WHERE created_at < datetime('now', '-7 days')")
+    .all()
+    .filter((r) => !usedKeys.has(r.key));
+  for (const { key } of stale) {
+    try {
+      await removeFiles(variantKeys(key));
+      db.prepare("DELETE FROM media_files WHERE key = ?").run(key);
+      removed += 1;
+    } catch (e) {
+      console.error(`Could not remove ${key}:`, e.message);
+    }
+  }
+  // Older flat files directly in data/uploads (PDFs, avatars, logos, legacy photos).
   for (const name of fs.readdirSync(uploadsDir)) {
     const full = path.join(uploadsDir, name);
+    if (!fs.statSync(full).isFile()) continue;
     // Keep a week of grace: a listing draft may be saved days after upload.
     if (used.has(name) || Date.now() - fs.statSync(full).mtimeMs < 7 * DAY) continue;
     fs.rmSync(full, { force: true });

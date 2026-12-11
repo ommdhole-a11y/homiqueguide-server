@@ -4,16 +4,19 @@ import path from "path";
 import multer from "multer";
 import sharp from "sharp";
 import { nanoid } from "nanoid";
-import { uploadsDir } from "../db.js";
+import db, { uploadsDir } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
+import { PUBLIC_SCOPES, putFile, removeFiles, urlFor, keyFromUrl } from "../lib/storage.js";
 
 const router = Router();
 
 // Source files may be large camera photos; they are shrunk before saving.
+// Photos are never cropped: the whole picture is kept and only scaled down so
+// its longer side is at most MAX_SIDE (portrait photos stay portrait).
 const MAX_BYTES = 15 * 1024 * 1024;
-const MAX_WIDTH = 1920;
-// Smaller copies for phones and for the blurred hero backdrop. Each upload is
-// saved as <id>.webp (up to 1920 px wide) plus <id>-<w>.webp for these widths.
+const MAX_SIDE = 1920;
+// Smaller copies for cards, phones and the blurred backdrop. Each upload is
+// saved as <id>.webp plus <id>-<w>.webp, each fitting inside a w x w box.
 export const VARIANT_WIDTHS = [640, 1080];
 const QUALITY = 78;
 
@@ -37,30 +40,49 @@ function isRasterImage(buf) {
   return false;
 }
 
-async function toWebp(input, width) {
+async function toWebp(input, side) {
   return sharp(input, { limitInputPixels: 60_000_000 })
     .rotate() // respect phone EXIF orientation, then drop the metadata
-    .resize({ width, withoutEnlargement: true })
+    .resize({ width: side, height: side, fit: "inside", withoutEnlargement: true })
     .webp({ quality: QUALITY, effort: 4, smartSubsample: true })
     .toBuffer({ resolveWithObject: true });
 }
 
-// Writes <id>.webp plus its smaller copies; returns the main file's details.
-export async function saveAsWebp(input, id = nanoid(16)) {
+export const variantKeys = (key) => [key, ...VARIANT_WIDTHS.map((w) => key.replace(/.webp$/, `-${w}.webp`))];
+
+// Converts a photo to WebP, stores it with its smaller copies under
+// <scope>/<yyyy>/<mm>/<id>.webp and returns the main file's details.
+export async function saveAsWebp(input, { scope = "properties", id = nanoid(16), by = null } = {}) {
+  if (!PUBLIC_SCOPES.includes(scope)) throw new Error("Unknown upload scope.");
+  const now = new Date();
+  const key = `${scope}/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${id}.webp`;
+  const main = await toWebp(input, MAX_SIDE);
+  const files = [[key, main.data]];
+  for (const w of VARIANT_WIDTHS) files.push([variantKeys(key)[files.length], (await toWebp(main.data, w)).data]);
   const written = [];
   try {
-    const main = await toWebp(input, MAX_WIDTH);
-    const files = [[`${id}.webp`, main.data]];
-    for (const w of VARIANT_WIDTHS) files.push([`${id}-${w}.webp`, (await toWebp(main.data, w)).data]);
-    for (const [name, data] of files) {
-      fs.writeFileSync(path.join(uploadsDir, name), data);
-      written.push(name);
+    for (const [k, data] of files) {
+      await putFile(k, data);
+      written.push(k);
     }
-    return { url: `/uploads/${id}.webp`, width: main.info.width, height: main.info.height, size: main.data.length };
   } catch (e) {
-    for (const name of written) fs.rm(path.join(uploadsDir, name), { force: true }, () => {});
+    removeFiles(written).catch(() => {});
     throw e;
   }
+  db.prepare("INSERT OR IGNORE INTO media_files (key, scope, bytes, created_by) VALUES (?, ?, ?, ?)").run(
+    key, scope, files.reduce((n, [, d]) => n + d.length, 0), by
+  );
+  return { url: urlFor(key), width: main.info.width, height: main.info.height, size: main.data.length };
+}
+
+// Private copy on the API server only (verification papers, listing
+// documents): flat data/uploads/<id>.webp, never sent to public storage.
+export async function savePrivateWebp(input, id = nanoid(16)) {
+  const main = await toWebp(input, MAX_SIDE);
+  const files = [[`${id}.webp`, main.data]];
+  for (const w of VARIANT_WIDTHS) files.push([`${id}-${w}.webp`, (await toWebp(main.data, w)).data]);
+  for (const [name, data] of files) fs.writeFileSync(path.join(uploadsDir, name), data);
+  return { url: `/uploads/${id}.webp`, width: main.info.width, height: main.info.height, size: main.data.length };
 }
 
 router.post("/", requireAuth, (req, res) => {
@@ -70,13 +92,23 @@ router.post("/", requireAuth, (req, res) => {
       return res.status(400).json({ error: msg });
     }
     if (!req.file) return res.status(400).json({ error: "No file uploaded (field name: file)." });
+    // ?scope=properties|banners|blog -> public image storage
+    // ?scope=document                -> kept on the API server (PDFs always are)
+    const scope = req.query.scope === "document" ? "document" : PUBLIC_SCOPES.includes(req.query.scope) ? req.query.scope : "banners";
+    const isPdf = req.file.buffer.toString("ascii", 0, 5) === "%PDF-";
+    if (isPdf && ["properties", "document"].includes(scope)) {
+      if (req.file.size > 10 * 1024 * 1024) return res.status(400).json({ error: "PDF must be 10 MB or smaller." });
+      const name = `${nanoid(20)}.pdf`;
+      fs.writeFileSync(path.join(uploadsDir, name), req.file.buffer);
+      return res.status(201).json({ data: { url: `/uploads/${name}`, kind: "pdf", size: req.file.size } });
+    }
     if (!isRasterImage(req.file.buffer)) {
       return res.status(400).json({ error: "Only JPG, PNG, WebP, AVIF or GIF images are allowed." });
     }
 
     try {
-      const saved = await saveAsWebp(req.file.buffer);
-      res.status(201).json({ data: { ...saved, originalSize: req.file.size } });
+      const saved = scope === "document" ? await savePrivateWebp(req.file.buffer) : await saveAsWebp(req.file.buffer, { scope, by: req.user.id });
+      res.status(201).json({ data: { ...saved, kind: "image", originalSize: req.file.size } });
     } catch {
       res.status(400).json({ error: "This image could not be processed. Please try another file." });
     }
@@ -85,6 +117,13 @@ router.post("/", requireAuth, (req, res) => {
 
 // Removes an uploaded file (and its smaller copies) if nothing references it.
 export function deleteUploadIfUnused(url, isStillUsed) {
+  const key = keyFromUrl(url);
+  if (key) {
+    if (isStillUsed(url)) return;
+    removeFiles(variantKeys(key)).catch(() => {});
+    db.prepare("DELETE FROM media_files WHERE key = ?").run(key);
+    return;
+  }
   const match = /^\/uploads\/([A-Za-z0-9_-]+)\.(jpg|png|webp|avif)$/.exec(url || "");
   if (!match || isStillUsed(url)) return;
   const [, id, ext] = match;

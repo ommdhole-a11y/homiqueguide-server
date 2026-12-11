@@ -4,107 +4,18 @@
 
 import { Router } from "express";
 import { nanoid } from "nanoid";
+import { readFields, fieldErrors, insertListing, updateListing, replaceMedia } from "../../lib/listingWrite.js";
 import db from "../../db.js";
 import { audit } from "../../lib/security.js";
-import { normalizeRegion } from "../../middleware/auth.js";
 import { PROPERTY_SCOPE, findPropertyFor, canEditProperty, orgRole, memberships } from "../../lib/access.js";
-import {
-  PURPOSES,
-  CATEGORIES,
-  TYPES,
-  FURNISHING,
-  FACING,
-  mapListing,
-  slugify,
-  missingForSubmit,
-} from "../../lib/properties.js";
-import { fail, notFound, str, text, num, oneOf, page } from "./helpers.js";
+import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, mapListing, missingForSubmit } from "../../lib/properties.js";
+import { fail, notFound, page } from "./helpers.js";
 
 const router = Router();
-const AMENITY_MAX = 40;
-const MEDIA_MAX = { image: 30, floor_plan: 10, document: 10 };
-const uploadUrl = /^\/uploads\/[A-Za-z0-9_-]+\.(webp|pdf)$/;
-const videoUrl = /^https:\/\/(www\.)?(youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|vimeo\.com\/)[\w\-?=&/.]+$/i;
-
-// Validates the editable fields. Returns { values, errors }.
-function readFields(b, existing = {}) {
-  const errors = {};
-  const pick = (k, fallback) => (b[k] === undefined ? fallback : b[k]);
-  const category = oneOf(pick("category", existing.category), CATEGORIES, "residential");
-  const typeList = TYPES[category];
-  const v = {
-    title: str(pick("title", existing.title || ""), 150),
-    purpose: oneOf(pick("purpose", existing.purpose), PURPOSES, "sale"),
-    category,
-    type: typeList.includes(pick("type", existing.type)) ? pick("type", existing.type) : typeList[0],
-    description: text(pick("description", existing.description || ""), 5000),
-    price: num(pick("price", existing.price)),
-    price_negotiable: pick("priceNegotiable", Boolean(existing.price_negotiable)) ? 1 : 0,
-    maintenance: num(pick("maintenance", existing.maintenance)),
-    deposit: num(pick("deposit", existing.deposit)),
-    bhk: num(pick("bhk", existing.bhk), { max: 20, int: true }),
-    bathrooms: num(pick("bathrooms", existing.bathrooms), { max: 20, int: true }),
-    balconies: num(pick("balconies", existing.balconies), { max: 20, int: true }),
-    furnishing: oneOf(pick("furnishing", existing.furnishing || ""), FURNISHING, ""),
-    floor_no: num(pick("floorNo", existing.floor_no), { min: -3, max: 200, int: true }),
-    total_floors: num(pick("totalFloors", existing.total_floors), { max: 200, int: true }),
-    facing: oneOf(pick("facing", existing.facing || ""), FACING, ""),
-    carpet_area: num(pick("carpetArea", existing.carpet_area), { max: 1e7 }),
-    super_area: num(pick("superArea", existing.super_area), { max: 1e7 }),
-    plot_area: num(pick("plotArea", existing.plot_area), { max: 1e9 }),
-    area_unit: oneOf(pick("areaUnit", existing.area_unit), ["sqft", "sqm", "sqyd", "acre"], "sqft"),
-    possession: oneOf(pick("possession", existing.possession || ""), ["", "ready", "under_construction"], ""),
-    property_age: oneOf(pick("propertyAge", existing.property_age || ""), ["", "new", "0-1", "1-5", "5-10", "10+"], ""),
-    city: str(pick("city", existing.city || ""), 80),
-    locality: str(pick("locality", existing.locality || ""), 120),
-    address: str(pick("address", existing.address || ""), 300),
-    pincode: str(pick("pincode", existing.pincode || ""), 12),
-    latitude: num(pick("latitude", existing.latitude), { min: -90, max: 90 }),
-    longitude: num(pick("longitude", existing.longitude), { min: -180, max: 180 }),
-    video_url: str(pick("videoUrl", existing.video_url || ""), 300),
-    region: normalizeRegion(pick("region", existing.region)) || "India",
-  };
-  let amenities = pick("amenities", null);
-  if (amenities === null) {
-    try {
-      amenities = JSON.parse(existing.amenities || "[]");
-    } catch {
-      amenities = [];
-    }
-  }
-  v.amenities = JSON.stringify(
-    (Array.isArray(amenities) ? amenities : []).map((a) => str(a, 60)).filter(Boolean).slice(0, AMENITY_MAX)
-  );
-
-  for (const [k, label] of [
-    ["price", "price"], ["maintenance", "maintenance"], ["deposit", "deposit"], ["bhk", "BHK"], ["bathrooms", "bathrooms"],
-    ["balconies", "balconies"], ["floor_no", "floor"], ["total_floors", "total floors"], ["carpet_area", "carpet area"],
-    ["super_area", "super area"], ["plot_area", "plot area"], ["latitude", "latitude"], ["longitude", "longitude"],
-  ]) {
-    if (v[k] === undefined) errors[k] = `Enter a valid ${label}.`;
-  }
-  if (v.title && v.title.length < 5) errors.title = "Title is too short.";
-  if (v.pincode && !/^[A-Za-z0-9 -]{3,10}$/.test(v.pincode)) errors.pincode = "Enter a valid PIN / postcode.";
-  if (v.video_url && !videoUrl.test(v.video_url)) errors.videoUrl = "Use a YouTube or Vimeo link.";
-  if (v.floor_no != null && v.total_floors != null && v.floor_no > v.total_floors) errors.floorNo = "Floor is above the total floors.";
-  if (v.super_area && v.carpet_area && v.carpet_area > v.super_area) errors.carpetArea = "Carpet area cannot exceed super area.";
-  return { v, errors };
-}
-
-const keyMap = {
-  floor_no: "floorNo", total_floors: "totalFloors", carpet_area: "carpetArea", super_area: "superArea",
-  plot_area: "plotArea", video_url: "videoUrl", price_negotiable: "priceNegotiable",
-};
-const fieldErrors = (errors) => Object.fromEntries(Object.entries(errors).map(([k, m]) => [keyMap[k] || k, m]));
-
-function location(v) {
-  return [v.locality, v.city].filter(Boolean).join(", ");
-}
-
 // ---------------------------------------------------------------- list / read
 
 router.get("/meta", (_req, res) => {
-  res.json({ data: { purposes: PURPOSES, categories: CATEGORIES, types: TYPES, furnishing: FURNISHING, facing: FACING } });
+  res.json({ data: { purposes: PURPOSES, categories: CATEGORIES, types: TYPES, furnishing: FURNISHING, facing: FACING, projectStatuses: PROJECT_STATUSES } });
 });
 
 router.get("/", (req, res) => {
@@ -169,29 +80,7 @@ router.post("/", (req, res) => {
   const roles = db.prepare("SELECT role FROM user_roles WHERE user_id = ?").all(req.account.id).map((r) => r.role);
   const listedBy = org ? (org.type === "developer" ? "builder" : "agent") : roles.some((r) => ["agent", "broker"].includes(r)) ? "agent" : "owner";
 
-  const id = nanoid();
-  const slug = `${slugify(`${v.bhk ? `${v.bhk}-bhk-` : ""}${v.title}-${v.locality}-${v.city}`) || "property"}-${id.slice(0, 6).toLowerCase()}`;
-  db.prepare(
-    `INSERT INTO properties (id, title, location, city, price, type, status, region, slug, description, area, bedrooms, bathrooms,
-       amenities, owner_user_id, organization_id, listed_by, purpose, category, bhk, balconies, furnishing, floor_no, total_floors,
-       facing, carpet_area, super_area, plot_area, area_unit, price_negotiable, maintenance, deposit, possession, property_age,
-       locality, address, pincode, latitude, longitude, video_url, moderation_status, created_by)
-     VALUES (@id, @title, @location, @city, @price, @type, 'Draft', @region, @slug, @description, @area, @bhk, @bathrooms,
-       @amenities, @owner, @org, @listedBy, @purpose, @category, @bhk, @balconies, @furnishing, @floor_no, @total_floors,
-       @facing, @carpet_area, @super_area, @plot_area, @area_unit, @price_negotiable, @maintenance, @deposit, @possession, @property_age,
-       @locality, @address, @pincode, @latitude, @longitude, @video_url, 'draft', @me)`
-  ).run({
-    ...v,
-    id,
-    slug,
-    price: v.price ?? 0,
-    location: location(v),
-    area: v.carpet_area ?? v.super_area ?? v.plot_area ?? null,
-    owner: orgId ? null : req.account.id,
-    org: orgId,
-    listedBy,
-    me: req.account.id,
-  });
+  const id = insertListing(v, { owner: orgId ? null : req.account.id, org: orgId, listedBy, createdBy: req.account.id });
   audit(req, "property.created", { entity: "property", entityId: id });
   res.status(201).json({ data: mapListing(db.prepare("SELECT * FROM properties WHERE id = ?").get(id), { owner: true }) });
 });
@@ -212,25 +101,7 @@ router.put("/:id", loadEditable, (req, res) => {
   if (Object.keys(errors).length) return fail(res, 400, "Please fix the highlighted fields.", { fields: fieldErrors(errors) });
   // A change to a live or rejected listing must be reviewed again.
   const backToDraft = ["approved", "rejected"].includes(p.moderation_status);
-  db.prepare(
-    `UPDATE properties SET title=@title, location=@location, city=@city, price=@price, type=@type, region=@region,
-       description=@description, area=@area, bedrooms=@bhk, bathrooms=@bathrooms, amenities=@amenities, purpose=@purpose,
-       category=@category, bhk=@bhk, balconies=@balconies, furnishing=@furnishing, floor_no=@floor_no, total_floors=@total_floors,
-       facing=@facing, carpet_area=@carpet_area, super_area=@super_area, plot_area=@plot_area, area_unit=@area_unit,
-       price_negotiable=@price_negotiable, maintenance=@maintenance, deposit=@deposit, possession=@possession,
-       property_age=@property_age, locality=@locality, address=@address, pincode=@pincode, latitude=@latitude,
-       longitude=@longitude, video_url=@video_url,
-       moderation_status = CASE WHEN @back THEN 'draft' ELSE moderation_status END,
-       status = CASE WHEN @back THEN 'Draft' ELSE status END,
-       updated_at=datetime('now') WHERE id=@id`
-  ).run({
-    ...v,
-    id: p.id,
-    price: v.price ?? 0,
-    location: location(v),
-    area: v.carpet_area ?? v.super_area ?? v.plot_area ?? null,
-    back: backToDraft ? 1 : 0,
-  });
+  updateListing(p.id, v, { backToDraft });
   if (backToDraft) db.prepare("INSERT INTO moderation_events (property_id, actor_id, action, note) VALUES (?, ?, 'edited', 'Edited after review; hidden until submitted and approved again')").run(p.id, req.account.id);
   audit(req, "property.updated", { entity: "property", entityId: p.id });
   res.json({ data: mapListing(db.prepare("SELECT * FROM properties WHERE id = ?").get(p.id), { owner: true }), wentBackToDraft: backToDraft });
@@ -240,28 +111,9 @@ router.put("/:id", loadEditable, (req, res) => {
 router.put("/:id/media", loadEditable, (req, res) => {
   const p = req.property;
   if (p.moderation_status === "pending") return fail(res, 409, "This listing is under review. Wait for the result before editing.");
-  const items = Array.isArray(req.body?.items) ? req.body.items : [];
-  const counts = { image: 0, floor_plan: 0, document: 0 };
-  const clean = [];
-  for (const it of items) {
-    const kind = oneOf(it?.kind, ["image", "floor_plan", "document"], null);
-    if (!kind || !uploadUrl.test(it.url || "")) return fail(res, 400, "One of the files is not valid. Upload it again.");
-    if (kind === "image" && !it.url.endsWith(".webp")) return fail(res, 400, "Photos must be images.");
-    if (++counts[kind] > MEDIA_MAX[kind]) return fail(res, 400, `Too many files of one type (max ${MEDIA_MAX[kind]}).`);
-    clean.push({ kind, url: it.url, caption: str(it.caption, 120) });
-  }
   const backToDraft = ["approved", "rejected"].includes(p.moderation_status);
-  db.transaction(() => {
-    db.prepare("DELETE FROM property_media WHERE property_id = ?").run(p.id);
-    const ins = db.prepare("INSERT INTO property_media (id, property_id, kind, url, caption, sort_order) VALUES (?, ?, ?, ?, ?, ?)");
-    clean.forEach((m, i) => ins.run(nanoid(), p.id, m.kind, m.url, m.caption, i));
-    const cover = clean.find((m) => m.kind === "image")?.url || "";
-    db.prepare(
-      `UPDATE properties SET cover_url = ?, updated_at = datetime('now'),
-         moderation_status = CASE WHEN ? THEN 'draft' ELSE moderation_status END,
-         status = CASE WHEN ? THEN 'Draft' ELSE status END WHERE id = ?`
-    ).run(cover, backToDraft ? 1 : 0, backToDraft ? 1 : 0, p.id);
-  })();
+  const problem = replaceMedia(p.id, req.body?.items, { backToDraft });
+  if (problem) return fail(res, 400, problem);
   res.json({ data: mapListing(db.prepare("SELECT * FROM properties WHERE id = ?").get(p.id), { owner: true }), wentBackToDraft: backToDraft });
 });
 

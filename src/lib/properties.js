@@ -2,12 +2,14 @@
 
 import db from "../db.js";
 
-export const PURPOSES = ["sale", "rent"];
+// sale = resale / ready property, rent, project = a builder's new project.
+export const PURPOSES = ["sale", "rent", "project"];
+export const PROJECT_STATUSES = ["", "upcoming", "under_construction", "ready"];
 export const CATEGORIES = ["residential", "commercial", "land"];
 export const TYPES = {
-  residential: ["Apartment", "Independent House", "Villa", "Builder Floor", "Penthouse", "Studio"],
+  residential: ["Apartment", "Independent House", "Villa", "Builder Floor", "Penthouse", "Studio", "Row House"],
   commercial: ["Office", "Shop", "Showroom", "Warehouse", "Co-working"],
-  land: ["Residential Plot", "Commercial Plot", "Agricultural Land"],
+  land: ["Residential Plot", "Commercial Plot", "Agricultural Land", "Industrial Plot"],
 };
 export const FURNISHING = ["", "unfurnished", "semi", "full"];
 export const FACING = ["", "north", "south", "east", "west", "north-east", "north-west", "south-east", "south-west"];
@@ -52,6 +54,7 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     type: p.type,
     description: p.description,
     price: p.price,
+    priceMax: p.price_max ?? null,
     priceNegotiable: Boolean(p.price_negotiable),
     maintenance: p.maintenance,
     deposit: p.deposit,
@@ -65,11 +68,20 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     facing: p.facing,
     area: p.area,
     carpetArea: p.carpet_area,
+    areaMax: p.area_max ?? null,
     superArea: p.super_area,
     plotArea: p.plot_area,
     areaUnit: p.area_unit,
     possession: p.possession,
     propertyAge: p.property_age,
+    reraNumber: p.rera_number || "",
+    projectStatus: p.project_status || "",
+    possessionDate: p.possession_date || "",
+    configurations: parse(p.configurations || "[]", []),
+    totalUnits: p.total_units ?? null,
+    totalTowers: p.total_towers ?? null,
+    projectArea: p.project_area ?? null,
+    builderName: p.builder_name || "",
     city: p.city,
     locality: p.locality,
     location: p.location,
@@ -113,10 +125,16 @@ export function missingForSubmit(p) {
   if (!p.title || p.title.length < 10) miss.push("A title of at least 10 characters");
   if (!p.city) miss.push("City");
   if (!p.locality) miss.push("Locality");
-  if (!(p.price > 0)) miss.push("Price");
-  if (p.category !== "land" && !(p.carpet_area > 0 || p.super_area > 0 || p.area > 0)) miss.push("Area");
-  if (p.category === "land" && !(p.plot_area > 0 || p.area > 0)) miss.push("Plot area");
-  if (p.category === "residential" && !(p.bhk >= 0 && p.bhk !== null)) miss.push("BHK");
+  if (p.purpose === "project") {
+    if (!(p.price > 0)) miss.push("Starting price");
+    if (!p.project_status) miss.push("Project status (upcoming, under construction or ready)");
+    if (p.category === "residential" && parse(p.configurations || "[]", []).length < 1) miss.push("Unit types on offer (for example 2 BHK, 3 BHK)");
+  } else {
+    if (!(p.price > 0)) miss.push("Price");
+    if (p.category !== "land" && !(p.carpet_area > 0 || p.super_area > 0 || p.area > 0)) miss.push("Area");
+    if (p.category === "land" && !(p.plot_area > 0 || p.area > 0)) miss.push("Plot area");
+    if (p.category === "residential" && !(p.bhk >= 0 && p.bhk !== null)) miss.push("BHK");
+  }
   if (!p.description || p.description.length < 30) miss.push("A description of at least 30 characters");
   const imgs = db.prepare("SELECT COUNT(*) n FROM property_media WHERE property_id = ? AND kind = 'image'").get(p.id).n;
   if (imgs < 1) miss.push("At least one photo");

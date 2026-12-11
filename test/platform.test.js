@@ -69,10 +69,10 @@ function client() {
       }
       return { status: res.status, body: json };
     },
-    async upload(buf, name = "photo.png") {
+    async upload(buf, name = "photo.png", query = "") {
       const fd = new FormData();
       fd.append("file", new Blob([buf]), name);
-      const res = await fetch(`${base}/api/app/uploads`, { method: "POST", headers: { "X-HQ-Client": "1", Cookie: cookie }, body: fd });
+      const res = await fetch(`${base}/api/app/uploads${query}`, { method: "POST", headers: { "X-HQ-Client": "1", Cookie: cookie }, body: fd });
       return { status: res.status, body: await res.json() };
     },
   };
@@ -507,4 +507,125 @@ test("admin: verification, reports, suspension and audit log", async () => {
   const auditRows = await admin("GET", "/api/admin/audit?action=user.");
   assert.ok(auditRows.body.data.some((a) => a.action === "user.suspended" && a.entity_id === owner.account.id));
   assert.equal((await owner.call("GET", "/api/admin/overview")).status, 401, "public accounts cannot use admin routes");
+});
+
+// ---------------------------------------------------------------- listing form v2
+
+test("listing photos go to dated folders, keep their shape, and private files stay flat", async () => {
+  const owner = await signup("owner");
+  const tall = await sharp({ create: { width: 3000, height: 4000, channels: 3, background: "#123456" } }).jpeg().toBuffer();
+  const up = await owner.upload(tall, "tall.jpg", "?use=listing");
+  assert.equal(up.status, 201, JSON.stringify(up.body));
+  assert.match(up.body.data.url, /^\/uploads\/properties\/\d{4}\/\d{2}\/[A-Za-z0-9_-]+\.webp$/);
+  // Not cropped: portrait stays portrait, scaled so the long side is 1920.
+  assert.equal(up.body.data.width, 1440);
+  assert.equal(up.body.data.height, 1920);
+  const key = up.body.data.url.slice("/uploads/".length);
+  for (const w of ["", "-640", "-1080"]) assert.ok(fs.existsSync(path.join(dataDir, "uploads", key.replace(".webp", `${w}.webp`))));
+  assert.ok(db.prepare("SELECT 1 FROM media_files WHERE key = ?").get(key));
+  const thumb = await sharp(path.join(dataDir, "uploads", key.replace(".webp", "-640.webp"))).metadata();
+  assert.deepEqual([thumb.width, thumb.height], [480, 640]);
+
+  const doc = await owner.upload(await photo(), "id.png");
+  assert.match(doc.body.data.url, /^\/uploads\/[A-Za-z0-9_-]+\.webp$/, "verification papers are not put in public storage");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM media_files WHERE key LIKE '%' || ?").get(doc.body.data.url.slice(9)).n, 0);
+
+  const created = await owner.call("POST", "/api/app/properties", listing);
+  const media = await owner.call("PUT", `/api/app/properties/${created.body.data.id}/media`, {
+    items: [{ kind: "image", url: up.body.data.url }, { kind: "document", url: doc.body.data.url }],
+  });
+  assert.equal(media.status, 200, JSON.stringify(media.body));
+  assert.equal(media.body.data.coverUrl, up.body.data.url);
+  const docInPublic = await owner.call("PUT", `/api/app/properties/${created.body.data.id}/media`, { items: [{ kind: "document", url: up.body.data.url }] });
+  assert.equal(docInPublic.status, 400, "documents cannot point at public storage");
+});
+
+test("new project listings need status and unit types; ranges are checked", async () => {
+  const dev = await signup("developer", { company: "Nova Homes" });
+  const project = {
+    title: "Nova Heights new launch in Hinjewadi",
+    purpose: "project",
+    category: "residential",
+    type: "Apartment",
+    city: "Pune",
+    locality: "Hinjewadi",
+    price: 6500000,
+    priceMax: 5000000,
+    description: "Three towers with a clubhouse, pool and large green spaces close to the IT park.",
+    organizationId: dev.account.organizations[0].id,
+  };
+  const bad = await dev.call("POST", "/api/app/properties", project);
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.fields.priceMax);
+
+  const ok = await dev.call("POST", "/api/app/properties", { ...project, priceMax: 12000000, deposit: 50000, bhk: 3 });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  const id = ok.body.data.id;
+  assert.equal(ok.body.data.purpose, "project");
+  assert.equal(ok.body.data.deposit, null, "rent-only fields are cleared");
+  assert.equal(ok.body.data.bhk, null, "a project offers several unit types instead of one BHK");
+  assert.doesNotMatch(ok.body.data.slug, /bhk/);
+
+  const up = await dev.upload(await photo(), "p.png", "?use=listing");
+  await dev.call("PUT", `/api/app/properties/${id}/media`, { items: [{ kind: "image", url: up.body.data.url }] });
+  const early = await dev.call("POST", `/api/app/properties/${id}/submit`);
+  assert.equal(early.status, 400);
+  assert.ok(early.body.missing.some((m) => m.startsWith("Project status")));
+  assert.ok(early.body.missing.some((m) => m.startsWith("Unit types")));
+
+  const fixed = await dev.call("PUT", `/api/app/properties/${id}`, {
+    projectStatus: "under_construction",
+    possessionDate: "2028-06",
+    configurations: ["2 BHK", "3 BHK", "3 BHK"],
+    reraNumber: "P52100012345",
+    carpetArea: 750,
+    areaMax: 1400,
+    totalUnits: 420,
+  });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+  assert.deepEqual(fixed.body.data.configurations, ["2 BHK", "3 BHK"]);
+  assert.equal((await dev.call("POST", `/api/app/properties/${id}/submit`)).status, 200);
+  assert.equal((await admin("POST", `/api/admin/properties/${id}/moderate`, { action: "approve" })).status, 200);
+  const pub = await client().call("GET", `/api/public/india/properties/${fixed.body.data.slug}`);
+  assert.equal(pub.body.data.purpose, "project");
+  assert.equal(pub.body.data.priceMax, 12000000);
+  assert.equal(pub.body.data.possessionDate, "2028-06");
+  assert.equal(pub.body.data.reraNumber, "P52100012345");
+
+  const badDate = await dev.call("POST", "/api/app/properties", { ...project, priceMax: null, possessionDate: "June 2028" });
+  assert.ok(badDate.body.fields.possessionDate);
+});
+
+test("admin uses the same listing form: create, photos, publish, edit live without review", async () => {
+  const create = await admin("POST", "/api/admin/listings", { ...listing, title: "Admin listed 3 BHK villa in Wakad", region: "UK" });
+  assert.equal(create.status, 201, JSON.stringify(create.body));
+  const id = create.body.data.id;
+  assert.equal(create.body.data.region, "India", "listings are India only");
+  assert.equal(create.body.data.listedBy, "admin");
+
+  const missing = await admin("POST", `/api/admin/listings/${id}/publish`);
+  assert.equal(missing.status, 400);
+  assert.ok(missing.body.missing.includes("At least one photo"));
+
+  const fd = new FormData();
+  fd.append("file", new Blob([await photo()]), "a.png");
+  const up = await fetch(`${base}/api/uploads?scope=properties`, { method: "POST", headers: { Authorization: `Bearer ${adminToken}` }, body: fd }).then((r) => r.json());
+  assert.match(up.data.url, /^\/uploads\/properties\//);
+  const pdf = new FormData();
+  pdf.append("file", new Blob([Buffer.from("%PDF-1.4 test")]), "plan.pdf");
+  const plan = await fetch(`${base}/api/uploads?scope=properties`, { method: "POST", headers: { Authorization: `Bearer ${adminToken}` }, body: pdf }).then((r) => r.json());
+  assert.equal(plan.data.kind, "pdf");
+  const media = await admin("PUT", `/api/admin/listings/${id}/media`, { items: [{ kind: "image", url: up.data.url }, { kind: "floor_plan", url: plan.data.url }] });
+  assert.equal(media.status, 200, JSON.stringify(media.body));
+
+  const pub = await admin("POST", `/api/admin/listings/${id}/publish`);
+  assert.equal(pub.status, 200, JSON.stringify(pub.body));
+  assert.equal(pub.body.data.state, "live");
+  const edit = await admin("PUT", `/api/admin/listings/${id}`, { price: 9900000 });
+  assert.equal(edit.body.data.state, "live", "staff edits do not send a listing back to review");
+  const list = await admin("GET", "/api/admin/listings?q=Wakad");
+  assert.equal(list.body.data[0].id, id);
+  assert.equal((await client().call("GET", "/api/admin/listings")).status, 401);
+  const owner = await signup("owner");
+  assert.equal((await owner.call("GET", "/api/admin/listings")).status, 401, "member accounts never reach admin listings");
 });

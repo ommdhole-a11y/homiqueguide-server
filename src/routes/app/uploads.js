@@ -1,5 +1,7 @@
 // Uploads from signed-in dashboard users: photos (converted to WebP like the
 // admin uploads) and PDF documents (brochures, floor plans, RERA papers).
+// ?use=listing  -> listing photos / floor plans: public image storage (R2)
+// anything else -> verification papers and listing documents: kept on the API server
 
 import { Router } from "express";
 import fs from "fs";
@@ -7,7 +9,7 @@ import path from "path";
 import multer from "multer";
 import { nanoid } from "nanoid";
 import { uploadsDir } from "../../db.js";
-import { saveAsWebp } from "../uploads.js";
+import { saveAsWebp, savePrivateWebp } from "../uploads.js";
 import { rateLimit } from "../../lib/security.js";
 
 const router = Router();
@@ -37,7 +39,10 @@ router.post("/", perAccount, (req, res) => {
         fs.writeFileSync(path.join(uploadsDir, name), req.file.buffer);
         return res.status(201).json({ data: { url: `/uploads/${name}`, kind: "pdf", size: req.file.size } });
       }
-      const saved = await saveAsWebp(req.file.buffer);
+      const saved =
+        req.query.use === "listing"
+          ? await saveAsWebp(req.file.buffer, { scope: "properties", by: req.account.id })
+          : await savePrivateWebp(req.file.buffer);
       res.status(201).json({ data: { ...saved, kind: "image" } });
     } catch {
       res.status(400).json({ error: "This file could not be processed. Please try another one." });
