@@ -87,9 +87,15 @@ async function signup(type, extra = {}) {
   const phone = String(++seq);
   const sent = await c.call("POST", "/api/account/otp/send", { phone, purpose: "signup" });
   const ok = await c.call("POST", "/api/account/otp/verify-signup", { phone, code: sent.body.devCode });
+  const email = `${type}${phone}@test.dev`;
+  // Some tests sign up many accounts from one IP; each signup now sends two codes.
+  resetRateLimits();
+  const mail = await c.call("POST", "/api/account/otp/email/send", { email, purpose: "signup" });
+  const ev = await c.call("POST", "/api/account/otp/email/verify-signup", { email, code: mail.body.devCode });
   const r = await c.call("POST", "/api/account/register", {
     name: extra.name || `${type} user`,
-    email: `${type}${phone}@test.dev`,
+    email,
+    emailTicket: ev.body.data.emailTicket,
     phone,
     password: "Secret123",
     confirmPassword: "Secret123",

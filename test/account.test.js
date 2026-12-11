@@ -80,15 +80,26 @@ function client() {
 let phoneSeq = 9000000000;
 const nextPhone = () => String(++phoneSeq);
 
+// Email codes come back as devCode in tests (no SMTP configured).
+async function confirmEmail(c, email) {
+  const sent = await c.call("POST", "/api/account/otp/email/send", { email, purpose: "signup" });
+  if (sent.status !== 200) return undefined; // e.g. email already registered: let register report it
+  const v = await c.call("POST", "/api/account/otp/email/verify-signup", { email, code: sent.body.devCode });
+  return v.body.data?.emailTicket;
+}
+
 async function register(c, overrides = {}) {
   const phone = overrides.phone || nextPhone();
   const sent = await c.call("POST", "/api/account/otp/send", { phone, purpose: "signup" });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
   const verified = await c.call("POST", "/api/account/otp/verify-signup", { phone, code: sent.body.devCode });
   assert.equal(verified.status, 200);
+  const email = overrides.email || `user${phone}@test.dev`;
+  const emailTicket = await confirmEmail(c, email);
   return c.call("POST", "/api/account/register", {
     name: "Asha Verma",
-    email: `user${phone}@test.dev`,
+    email,
+    emailTicket,
     phone,
     password: "Secret123",
     confirmPassword: "Secret123",
@@ -415,4 +426,64 @@ test("rate limit kicks in on repeated login attempts from one IP", async () => {
     last = await client().call("POST", "/api/account/login", { email: "x@test.dev", password: "Wrong1234" });
   }
   assert.equal(last.status, 429);
+});
+
+test("signup needs the email confirmed with a code", async () => {
+  const c = client();
+  const phone = nextPhone();
+  const email = `confirm${phone}@test.dev`;
+  const sent = await c.call("POST", "/api/account/otp/send", { phone, purpose: "signup" });
+  const pv = await c.call("POST", "/api/account/otp/verify-signup", { phone, code: sent.body.devCode });
+  const base = {
+    name: "Neha Shah", email, phone, password: "Secret123", confirmPassword: "Secret123",
+    accountType: "owner", acceptTerms: true, phoneTicket: pv.body.data.phoneTicket,
+  };
+  const noCode = await c.call("POST", "/api/account/register", base);
+  assert.equal(noCode.status, 400);
+  assert.match(noCode.body.fields.email, /Confirm your email/);
+
+  const forged = await c.call("POST", "/api/account/register", { ...base, emailTicket: "9999999999999.abc" });
+  assert.equal(forged.status, 400);
+
+  const mail = await c.call("POST", "/api/account/otp/email/send", { email, purpose: "signup" });
+  assert.equal(mail.status, 200);
+  assert.match(mail.body.devCode, /^\d{6}$/);
+  const wrong = await c.call("POST", "/api/account/otp/email/verify-signup", { email, code: mail.body.devCode === "000000" ? "111111" : "000000" });
+  assert.equal(wrong.status, 400);
+  const ok = await c.call("POST", "/api/account/otp/email/verify-signup", { email, code: mail.body.devCode });
+  assert.equal(ok.status, 200);
+  // A ticket for one email does not work for another.
+  const other = await c.call("POST", "/api/account/register", { ...base, email: `x${email}`, emailTicket: ok.body.data.emailTicket });
+  assert.equal(other.status, 400);
+  const reg = await c.call("POST", "/api/account/register", { ...base, emailTicket: ok.body.data.emailTicket });
+  assert.equal(reg.status, 201, JSON.stringify(reg.body));
+  assert.equal(reg.body.data.emailVerified, true);
+
+  const again = await client().call("POST", "/api/account/otp/email/send", { email, purpose: "signup" });
+  assert.equal(again.status, 409, "taken emails cannot start a new signup");
+});
+
+test("email code login works once and hides unknown emails", async () => {
+  const reg = await register(client());
+  const email = reg.body.data.email;
+  const unknown = await client().call("POST", "/api/account/otp/email/send", { email: "nobody-here@test.dev", purpose: "login" });
+  assert.equal(unknown.status, 200);
+  assert.equal(unknown.body.devCode, undefined, "no code is created for unknown emails");
+
+  const c = client();
+  const sent = await c.call("POST", "/api/account/otp/email/send", { email, purpose: "login" });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.message, unknown.body.message.replace("nobody-here@test.dev", "x").replace(/^If .* has/, sent.body.message.match(/^If .* has/)[0]), "same wording either way");
+  const bad = await c.call("POST", "/api/account/login/email-otp", { email, code: sent.body.devCode === "000000" ? "111111" : "000000" });
+  assert.equal(bad.status, 401);
+  const good = await c.call("POST", "/api/account/login/email-otp", { email, code: sent.body.devCode });
+  assert.equal(good.status, 200);
+  assert.equal(good.body.data.email, email);
+  const me = await c.call("GET", "/api/account/me");
+  assert.equal(me.status, 200);
+  const reused = await client().call("POST", "/api/account/login/email-otp", { email, code: sent.body.devCode });
+  assert.equal(reused.status, 401, "a code works only once");
+
+  const quick = await client().call("POST", "/api/account/otp/email/send", { email, purpose: "login" });
+  assert.equal(quick.status, 429, "resend is throttled");
 });

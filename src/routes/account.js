@@ -27,6 +27,7 @@ import {
   normalizeEmail,
   normalizePhone,
   maskPhone,
+  maskEmail,
   passwordProblem,
 } from "../lib/validate.js";
 import {
@@ -50,7 +51,7 @@ import {
   checkSignupPhoneTicket,
 } from "../lib/accounts.js";
 import { smsConfigured, smsIsDevMode, sendOtpSms } from "../services/sms.js";
-import { emailConfigured, emailIsDevMode, sendPasswordResetEmail, sendWelcomeEmail } from "../services/email.js";
+import { emailConfigured, emailIsDevMode, sendPasswordResetEmail, sendWelcomeEmail, sendOtpEmail } from "../services/email.js";
 
 const router = Router();
 router.use(requireClientHeader);
@@ -93,6 +94,7 @@ router.get("/config", (_req, res) => {
       smsOtp: smsConfigured(),
       smsDevMode: smsIsDevMode(),
       emailReset: emailConfigured(),
+      emailOtp: emailConfigured(),
       emailDevMode: emailIsDevMode(),
       google: googleConfigured(),
       accountTypes: ACCOUNT_TYPES,
@@ -145,6 +147,74 @@ router.post("/otp/verify-signup", limitOtp, (req, res) => {
   res.json({ data: { phoneTicket: signupPhoneTicket(phone) } });
 });
 
+// ---------------------------------------------------------------- email OTP
+// Codes by email: confirm the email at signup, and log in without a password.
+// Same code store, throttles and attempt limits as SMS, keyed by "email:<address>".
+
+const emailTarget = (email) => `email:${email}`;
+const EMAIL_OTP_PURPOSES = ["signup", "login"];
+
+router.post("/otp/email/send", limitOtp, async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  const purpose = String(req.body?.purpose || "");
+  if (!EMAIL_OTP_PURPOSES.includes(purpose)) return fail(res, 400, "Unknown request.");
+  if (!email) return fail(res, 400, "Enter a valid email address.");
+  if (!emailConfigured()) return fail(res, 503, "Email codes are not available yet.");
+
+  const existing = getUserByEmail(email);
+  if (purpose === "signup" && existing) {
+    return fail(res, 409, "An account with this email already exists. Log in or reset your password.", {
+      fields: { email: "Already registered." },
+    });
+  }
+
+  const generic = { message: `If ${maskEmail(email)} has an account, a 6-digit code is on its way.` };
+  if (purpose === "signup") generic.message = `We sent a 6-digit code to ${maskEmail(email)}.`;
+  // For login, never reveal whether the email has an account.
+  if (purpose === "login" && (!existing || existing.status !== "active" || existing.role !== "member")) {
+    return res.json(generic);
+  }
+
+  const target = emailTarget(email);
+  const wait = otpThrottle(target, purpose);
+  if (wait) return fail(res, 429, wait);
+
+  const code = issueOtp(target, purpose);
+  try {
+    await sendOtpEmail(email, code, purpose);
+  } catch (err) {
+    console.error("Email OTP send failed:", err.message);
+    return fail(res, 502, "We could not send the code. Please try again.");
+  }
+  audit(req, "otp.sent", { actorId: existing?.id || null, meta: { purpose, channel: "email" } });
+  res.json(emailIsDevMode() ? { ...generic, devCode: code } : generic);
+});
+
+router.post("/otp/email/verify-signup", limitOtp, (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!email) return fail(res, 400, "Enter a valid email address.");
+  const problem = verifyOtp(emailTarget(email), "signup", req.body?.code);
+  if (problem) return fail(res, 400, problem);
+  res.json({ data: { emailTicket: signupPhoneTicket(emailTarget(email)) } });
+});
+
+router.post("/login/email-otp", limitAuth, (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!email) return fail(res, 400, "Enter a valid email address.");
+  if (!emailConfigured()) return fail(res, 503, "Email code login is not available yet.");
+
+  const problem = verifyOtp(emailTarget(email), "login", req.body?.code);
+  const user = getUserByEmail(email);
+  if (problem || !user || user.role !== "member") return fail(res, 401, problem || "The code is wrong or has expired.");
+  if (user.status !== "active") return fail(res, 403, "This account is not active. Contact support.");
+
+  // Receiving the code proves the email belongs to the user.
+  if (!user.email_verified) db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(user.id);
+  createSession(req, res, user.id, Boolean(req.body?.remember));
+  audit(req, "account.login", { actorId: user.id, meta: { method: "email_otp" } });
+  res.json({ data: mapAccount(getUserById(user.id)) });
+});
+
 // ---------------------------------------------------------------- register
 
 router.post("/register", limitRegister, async (req, res) => {
@@ -182,6 +252,10 @@ router.post("/register", limitRegister, async (req, res) => {
   // When SMS works, the phone must be verified before the account is created.
   const phoneVerified = smsConfigured() ? checkSignupPhoneTicket(phone, b.phoneTicket) : false;
   if (smsConfigured() && phone && !phoneVerified) errors.phone = "Verify your mobile number with the OTP.";
+  // When email works, the email must be confirmed with a code too.
+  const emailVerified = emailConfigured() ? checkSignupPhoneTicket(emailTarget(email), b.emailTicket) : false;
+  // A taken email gets the clearer 409 below instead.
+  if (emailConfigured() && email && !emailVerified && !getUserByEmail(email)) errors.email = "Confirm your email with the code we sent.";
 
   if (Object.keys(errors).length) return fail(res, 400, "Please fix the highlighted fields.", { fields: errors });
 
@@ -200,7 +274,7 @@ router.post("/register", limitRegister, async (req, res) => {
   const passwordHash = await bcrypt.hash(String(b.password), BCRYPT_ROUNDS);
   let user;
   try {
-    user = createAccount({ name, email, phone, passwordHash, accountType, phoneVerified, emailVerified: false, company });
+    user = createAccount({ name, email, phone, passwordHash, accountType, phoneVerified, emailVerified, company });
   } catch (e) {
     if (String(e.message).includes("UNIQUE")) return fail(res, 409, "An account with these details already exists.");
     throw e;

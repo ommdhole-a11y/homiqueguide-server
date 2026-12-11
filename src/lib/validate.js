@@ -43,6 +43,12 @@ export function maskPhone(phone) {
   return `${phone.slice(0, 3)}******${phone.slice(-4)}`;
 }
 
+export function maskEmail(email) {
+  if (!email) return "";
+  const [user, domain] = String(email).split("@");
+  return `${user.slice(0, 2)}${"*".repeat(Math.max(1, user.length - 2))}@${domain}`;
+}
+
 // Returns an error message, or null if the password is acceptable.
 export function passwordProblem(password) {
   const p = String(password ?? "");

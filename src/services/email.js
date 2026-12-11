@@ -86,3 +86,20 @@ export function sendWelcomeEmail({ to, name, phone, roleLabel, method, dashboard
   );
   return sendEmail({ to, subject: "Welcome to HomiqueGuide — your account is ready", text, html });
 }
+
+// A 6-digit code for signup or passwordless login. Valid for 5 minutes.
+export function sendOtpEmail(to, code, purpose) {
+  const what = purpose === "signup" ? "confirm your email and finish creating your account" : "log in to your account";
+  const text = `Your HomiqueGuide code is ${code}
+
+Use it to ${what}. It expires in 5 minutes. Do not share it with anyone.
+
+If you did not ask for this, you can ignore this email.`;
+  const html = layout(
+    "Your verification code",
+    `<p>Use this code to ${escape(what)}:</p>
+     <p style="margin:20px 0;font-size:32px;font-weight:700;letter-spacing:8px;color:#6633EC">${escape(code)}</p>
+     <p style="font-size:13px;color:#74748A">It expires in 5 minutes. Never share it with anyone, including HomiqueGuide staff. If you did not ask for this, ignore this email.</p>`
+  );
+  return sendEmail({ to, subject: `${code} is your HomiqueGuide code`, text, html });
+}

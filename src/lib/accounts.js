@@ -195,7 +195,7 @@ export function otpThrottle(target, purpose) {
     return "Please wait 30 seconds before asking for another code.";
   }
   const hour = hit(`otp-target:${target}`, OTP_PER_HOUR, 60 * 60_000);
-  if (!hour.allowed) return "Too many codes requested for this number. Try again later.";
+  if (!hour.allowed) return "Too many codes requested. Try again later.";
   return null;
 }
 
