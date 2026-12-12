@@ -714,3 +714,24 @@ test("without a listing number, the lister's account phone is used", async () =>
   assert.ok(r.body.data.phone);
   assert.equal(r.body.data.whatsapp, r.body.data.phone);
 });
+
+test("accounts without a mobile number (Google sign-ups) can add one; it must be valid and unused", async () => {
+  const a = await signup("buyer");
+  const b = await signup("buyer");
+  // As if the account came from Google sign-in, which has no number.
+  db.prepare("UPDATE users SET phone = NULL, phone_verified = 0 WHERE id = ?").run(a.account.id);
+  assert.equal((await a.call("GET", "/api/account/me")).body.data.phone, "");
+
+  assert.equal((await client().call("POST", "/api/account/me/phone", { phone: "9811100055" })).status, 401);
+  const bad = await a.call("POST", "/api/account/me/phone", { phone: "12345" });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.fields.phone);
+  const taken = await a.call("POST", "/api/account/me/phone", { phone: b.phone });
+  assert.equal(taken.status, 409);
+
+  const ok = await a.call("POST", "/api/account/me/phone", { phone: "98111 00055" });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.data.phone, "+919811100055");
+  assert.equal(ok.body.data.phoneVerified, false);
+  assert.equal((await a.call("GET", "/api/account/me")).body.data.phone, "+919811100055");
+});

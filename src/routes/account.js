@@ -423,6 +423,27 @@ router.patch("/me", requireAccount, (req, res) => {
   res.json({ data: mapAccount(getUserById(u.id)) });
 });
 
+// Mobile number for accounts that have none yet (Google sign-ups, older accounts),
+// or a change of number. No OTP while SMS is not set up; a changed number is unverified.
+router.post("/me/phone", requireAccount, limitAuth, (req, res) => {
+  const u = req.account;
+  const phone = normalizePhone(req.body?.phone);
+  if (!phone) return fail(res, 400, "Enter a valid 10-digit mobile number.", { fields: { phone: "Enter a valid 10-digit mobile number." } });
+  if (phone === u.phone) return res.json({ data: mapAccount(u) });
+  const taken = getUserByPhone(phone);
+  if (taken && taken.id !== u.id) {
+    return fail(res, 409, "This mobile number is already used by another account.", { fields: { phone: "Already registered." } });
+  }
+  try {
+    db.prepare("UPDATE users SET phone = ?, phone_verified = 0, updated_at = datetime('now') WHERE id = ?").run(phone, u.id);
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return fail(res, 409, "This mobile number is already used by another account.", { fields: { phone: "Already registered." } });
+    throw e;
+  }
+  audit(req, "account.phone_updated", { meta: { phone: maskPhone(phone), added: !u.phone } });
+  res.json({ data: mapAccount(getUserById(u.id)) });
+});
+
 router.post("/password/change", requireAccount, limitAuth, async (req, res) => {
   const u = req.account;
   const next = String(req.body?.newPassword || "");
