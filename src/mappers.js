@@ -1,5 +1,6 @@
 import db from "./db.js";
 import { imageAlt } from "./lib/seo.js";
+import { listingContact, publicListerName } from "./lib/listingContact.js";
 
 const mediaStmt = () =>
   db.prepare("SELECT kind, url, caption FROM property_media WHERE property_id = ? ORDER BY sort_order, created_at");
@@ -81,6 +82,9 @@ export function mapProperty(row) {
       .map(({ url, caption }) => ({ url, caption, alt: imageAlt(row, { caption, kind: "floor_plan" }) })),
     listedBy: row.listed_by || "admin",
     ownerListing: Boolean(row.owner_user_id || row.organization_id),
+    // Never the number itself: buyers get it from the contact endpoint.
+    listerName: publicListerName(row),
+    canCall: Boolean(listingContact(row).phone),
     moderationStatus: row.moderation_status || "approved",
     createdAt: row.created_at,
     updatedAt: row.updated_at,

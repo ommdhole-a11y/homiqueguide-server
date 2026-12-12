@@ -8,6 +8,7 @@ import { normalizeRegion } from "../middleware/auth.js";
 import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, slugify } from "./properties.js";
 import { keyFromUrl } from "./storage.js";
 import { str, text, num, oneOf } from "../routes/app/helpers.js";
+import { normalizePhone } from "./validate.js";
 
 const AMENITY_MAX = 40;
 export const MEDIA_MAX = { image: 30, floor_plan: 10, document: 10 };
@@ -72,6 +73,9 @@ export function readFields(b, existing = {}) {
     latitude: num(pick("latitude", existing.latitude), { min: -90, max: 90 }),
     longitude: num(pick("longitude", existing.longitude), { min: -180, max: 180 }),
     video_url: str(pick("videoUrl", existing.video_url || ""), 300),
+    contact_name: str(pick("contactName", existing.contact_name || ""), 80),
+    contact_phone: str(pick("contactPhone", existing.contact_phone || ""), 20),
+    whatsapp_phone: str(pick("whatsappPhone", existing.whatsapp_phone || ""), 20),
     // Property listings are on the India site only.
     region: normalizeRegion(pick("region", existing.region)) || "India",
   };
@@ -100,6 +104,12 @@ export function readFields(b, existing = {}) {
   ]) {
     if (v[k] === undefined) errors[k] = `Enter a valid ${label}.`;
   }
+  for (const k of ["contact_phone", "whatsapp_phone"]) {
+    if (!v[k]) continue;
+    const p = normalizePhone(v[k]);
+    if (p) v[k] = p;
+    else errors[k] = "Enter a valid mobile number.";
+  }
   if (v.title && v.title.length < 5) errors.title = "Title is too short.";
   if (v.pincode && !/^[A-Za-z0-9 -]{3,10}$/.test(v.pincode)) errors.pincode = "Enter a valid PIN / postcode.";
   if (v.video_url && !videoUrl.test(v.video_url)) errors.video_url = "Use a YouTube or Vimeo link.";
@@ -116,6 +126,7 @@ const keyMap = {
   plot_area: "plotArea", video_url: "videoUrl", price_negotiable: "priceNegotiable", price_max: "priceMax",
   area_max: "areaMax", rera_number: "reraNumber", project_status: "projectStatus", possession_date: "possessionDate",
   total_units: "totalUnits", total_towers: "totalTowers", project_area: "projectArea", builder_name: "builderName",
+  contact_name: "contactName", contact_phone: "contactPhone", whatsapp_phone: "whatsappPhone",
 };
 export const fieldErrors = (errors) => Object.fromEntries(Object.entries(errors).map(([k, m]) => [keyMap[k] || k, m]));
 
@@ -128,7 +139,7 @@ const COLS = [
   "balconies", "furnishing", "floor_no", "total_floors", "facing", "carpet_area", "super_area", "plot_area", "area_unit",
   "price_negotiable", "maintenance", "deposit", "possession", "property_age", "locality", "address", "pincode", "latitude",
   "longitude", "video_url", "price_max", "area_max", "rera_number", "project_status", "possession_date", "configurations",
-  "total_units", "total_towers", "project_area", "builder_name",
+  "total_units", "total_towers", "project_area", "builder_name", "contact_name", "contact_phone", "whatsapp_phone",
 ];
 
 export function makeSlug(v, id) {

@@ -19,7 +19,8 @@ const MAX_SIDE = 1920;
 // Smaller copies for cards, phones and the blurred backdrop. Each upload is
 // saved as <id>.webp plus <id>-<w>.webp, each fitting inside a w x w box.
 export const VARIANT_WIDTHS = [640, 1080];
-const QUALITY = 78;
+// 84 keeps fine detail (tiles, text on hoardings) sharp; files stay well under JPEG size.
+const QUALITY = 84;
 
 sharp.concurrency(1); // the VPS has a single core
 sharp.cache(false);

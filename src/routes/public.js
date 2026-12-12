@@ -9,6 +9,8 @@ import { rateLimit, clientIp, userAgent, audit } from "../lib/security.js";
 import { normalizeEmail, normalizePhone, cleanString } from "../lib/validate.js";
 import { loadAccount } from "../lib/accounts.js";
 import { createListingLead } from "../lib/leads.js";
+import { listingContact } from "../lib/listingContact.js";
+import { shareImage } from "../lib/shareImage.js";
 
 const router = Router();
 
@@ -110,6 +112,7 @@ router.post("/:region/leads", requireRegion, (req, res) => {
 
 const limitEnquiry = rateLimit({ name: "public-enquiry", limit: 10, windowMs: 60 * 60_000 });
 const limitView = rateLimit({ name: "public-view", limit: 120, windowMs: 60 * 60_000 });
+const limitContact = rateLimit({ name: "public-contact", limit: 30, windowMs: 60 * 60_000 });
 const limitReport = rateLimit({ name: "public-report", limit: 5, windowMs: 60 * 60_000 });
 
 function liveListing(region, slug) {
@@ -151,6 +154,48 @@ router.post("/:region/properties/:slug/enquiry", requireRegion, limitEnquiry, lo
   });
   audit(req, "lead.enquiry", { actorId: req.account?.id || null, entity: "lead", entityId: lead.id, meta: { property: property.id, duplicate } });
   res.status(201).json({ message: "Thanks! Your enquiry was sent. The owner or agent will contact you soon." });
+});
+
+// Call / WhatsApp: hands out the lister's number after the buyer leaves their
+// own name and mobile (or is signed in with a phone on file), and records it as
+// a lead so the lister sees who reached out.
+router.post("/:region/properties/:slug/contact", requireRegion, limitContact, loadAccount, (req, res) => {
+  const property = liveListing(req.region, req.params.slug);
+  if (!property) return res.status(404).json({ error: "This listing is no longer available." });
+  const b = req.body || {};
+  const channel = b.channel === "whatsapp" ? "whatsapp" : "call";
+  const name = cleanString(b.name, 80) || req.account?.name || "";
+  const phone = normalizePhone(b.phone) || (b.phone ? null : normalizePhone(req.account?.phone)) || null;
+  const errors = {};
+  if (name.length < 2) errors.name = "Enter your name.";
+  if (!phone) errors.phone = "Enter a valid mobile number.";
+  if (b.consent !== true && !req.account) errors.consent = "Please agree to share your details with the lister.";
+  if (Object.keys(errors).length) return res.status(400).json({ error: "Please fix the highlighted fields.", fields: errors });
+
+  const contact = listingContact(property);
+  if (!contact.phone) return res.status(409).json({ error: "The lister has not added a phone number. Send an enquiry instead." });
+  const { lead, duplicate } = createListingLead({
+    property,
+    name,
+    email: req.account?.email || "",
+    phone,
+    message: channel === "whatsapp" ? "Opened WhatsApp chat from the property page." : "Viewed the phone number to call.",
+    source: channel === "whatsapp" ? "whatsapp_click" : "call_click",
+    buyerUserId: req.account?.id || null,
+    region: req.region,
+    interest: property.purpose === "rent" ? "renting" : "buying",
+  });
+  audit(req, "lead.contact", { actorId: req.account?.id || null, entity: "lead", entityId: lead.id, meta: { property: property.id, channel, duplicate } });
+  res.json({ data: contact });
+});
+
+// 1200x630 JPEG of the cover photo for link previews (WhatsApp, Facebook, X).
+router.get("/:region/properties/:slug/share.jpg", requireRegion, async (req, res) => {
+  const property = liveListing(req.region, req.params.slug);
+  if (!property) return res.status(404).end();
+  const jpg = await shareImage(property).catch(() => null);
+  if (!jpg) return res.status(404).end();
+  res.set({ "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400" }).send(jpg);
 });
 
 // Counts one view per visitor per listing per day (no cookies, hashed IP+UA).

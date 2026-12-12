@@ -666,3 +666,51 @@ test("listing photos get keyword file names and alt text from the listing", asyn
   }).then((r) => r.json());
   assert.match(banner.data.url, /^\/uploads\/banners\/home\/homes-in-pune-festive-offers-[a-z0-9]{6}\.webp$/);
 });
+
+test("call / WhatsApp hands out the lister's number only after the buyer's details, and logs a lead", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner, { contactName: "Asha Owner", contactPhone: "98765 00011", whatsappPhone: "9876500022" });
+  assert.equal(p.contactPhone, "+919876500011");
+  assert.equal(p.whatsappPhone, "+919876500022");
+  assert.equal(
+    (await owner.call("PUT", `/api/app/properties/${p.id}`, { contactPhone: "12345" })).status,
+    400,
+    "bad numbers are refused"
+  );
+
+  // The public listing never carries the number.
+  const pub = await client().call("GET", `/api/public/india/properties/${p.slug}`);
+  assert.equal(pub.status, 200);
+  assert.ok(!JSON.stringify(pub.body).includes("9876500011"));
+  assert.equal(pub.body.data.listerName, "Asha Owner");
+  assert.equal(pub.body.data.canCall, true);
+
+  const url = `/api/public/india/properties/${p.slug}/contact`;
+  const anon = await client().call("POST", url, { channel: "whatsapp" });
+  assert.equal(anon.status, 400);
+  assert.ok(anon.body.fields.phone && anon.body.fields.consent);
+
+  const ok = await client().call("POST", url, { channel: "whatsapp", name: "Ravi Buyer", phone: "9811100099", consent: true });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual(ok.body.data, { name: "Asha Owner", phone: "+919876500011", whatsapp: "+919876500022" });
+
+  const leads = await owner.call("GET", "/api/app/leads");
+  assert.equal(leads.body.total, 1);
+  assert.equal(leads.body.data[0].source, "whatsapp_click");
+
+  // Link-preview picture: a 1200x630 JPEG of the cover.
+  const res = await fetch(`${base}/api/public/india/properties/${p.slug}/share.jpg`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "image/jpeg");
+  const meta = await sharp(Buffer.from(await res.arrayBuffer())).metadata();
+  assert.deepEqual([meta.width, meta.height, meta.format], [1200, 630, "jpeg"]);
+});
+
+test("without a listing number, the lister's account phone is used", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  const r = await client().call("POST", `/api/public/india/properties/${p.slug}/contact`, { channel: "call", name: "Ravi", phone: "9811100098", consent: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(r.body.data.phone);
+  assert.equal(r.body.data.whatsapp, r.body.data.phone);
+});

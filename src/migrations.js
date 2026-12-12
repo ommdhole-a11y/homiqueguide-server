@@ -498,6 +498,16 @@ export const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Who buyers call / WhatsApp about a listing. Empty means "use the lister's
+    // account phone". Numbers are only handed out through the contact endpoint.
+    id: "004_listing_contact",
+    up(db) {
+      addColumn(db, "properties", "contact_name", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "properties", "contact_phone", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "properties", "whatsapp_phone", "TEXT NOT NULL DEFAULT ''");
+    },
+  },
 ];
 
 export function runMigrations(db) {
