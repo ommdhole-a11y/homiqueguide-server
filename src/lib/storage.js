@@ -5,8 +5,9 @@
 //   - "r2":    a Cloudflare R2 bucket (S3 API), served from MEDIA_PUBLIC_URL
 // R2 is used when all R2_* variables and MEDIA_PUBLIC_URL are set.
 //
-// Keys look like properties/2026/12/<id>.webp: a folder per kind and month,
-// so tens of thousands of files stay easy to list, back up and clean up.
+// Keys look like properties/pune/3-bhk-flat-for-sale-in-baner-pune-k7x2p9.webp
+// (search-friendly, see lib/seo.js) or <scope>/<yyyy>/<mm>/<id>.webp when there
+// is no listing to name it after. media_files keeps track of every key.
 // Private files (verification documents, listing PDFs) never come here.
 
 import fs from "fs";
@@ -38,7 +39,7 @@ async function r2() {
 }
 
 const safeKey = (key) => {
-  if (!/^[a-z]+\/\d{4}\/\d{2}\/[A-Za-z0-9_-]+(-\d+)?\.webp$/.test(key)) throw new Error(`Bad storage key: ${key}`);
+  if (!/^(properties|banners|blog)\/([a-z0-9-]+\/){1,3}[A-Za-z0-9_-]+\.webp$/.test(key)) throw new Error(`Bad storage key: ${key}`);
   return key;
 };
 

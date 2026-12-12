@@ -1,4 +1,5 @@
 import db from "./db.js";
+import { imageAlt } from "./lib/seo.js";
 
 const mediaStmt = () =>
   db.prepare("SELECT kind, url, caption FROM property_media WHERE property_id = ? ORDER BY sort_order, created_at");
@@ -6,7 +7,10 @@ const mediaStmt = () =>
 export function mapProperty(row) {
   if (!row) return null;
   const media = row.owner_user_id || row.organization_id || row.cover_url ? mediaStmt().all(row.id) : [];
-  const images = media.filter((m) => m.kind === "image").map(({ url, caption }) => ({ url, caption }));
+  // Alt text is built from the listing details (lib/seo.js) plus the caption.
+  const images = media
+    .filter((m) => m.kind === "image")
+    .map(({ url, caption }, index) => ({ url, caption, alt: imageAlt(row, { caption, index }) }));
   let amenities = [];
   try {
     amenities = JSON.parse(row.amenities || "[]");
@@ -70,8 +74,11 @@ export function mapProperty(row) {
     longitude: row.longitude ?? null,
     videoUrl: row.video_url || "",
     coverUrl: row.cover_url || images[0]?.url || "",
+    coverAlt: imageAlt(row, { caption: images[0]?.caption }),
     images,
-    floorPlans: media.filter((m) => m.kind === "floor_plan").map(({ url, caption }) => ({ url, caption })),
+    floorPlans: media
+      .filter((m) => m.kind === "floor_plan")
+      .map(({ url, caption }) => ({ url, caption, alt: imageAlt(row, { caption, kind: "floor_plan" }) })),
     listedBy: row.listed_by || "admin",
     ownerListing: Boolean(row.owner_user_id || row.organization_id),
     moderationStatus: row.moderation_status || "approved",

@@ -1,6 +1,7 @@
 // Listing helpers shared by the dashboard, admin and public routes.
 
 import db from "../db.js";
+import { imageAlt } from "./seo.js";
 
 // sale = resale / ready property, rent, project = a builder's new project.
 export const PURPOSES = ["sale", "rent", "project"];
@@ -92,8 +93,9 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     amenities: parse(p.amenities || "[]", []),
     videoUrl: p.video_url,
     coverUrl: p.cover_url || images[0]?.url || "",
-    images: images.map(({ url, caption }) => ({ url, caption })),
-    floorPlans: m.filter((x) => x.kind === "floor_plan").map(({ url, caption }) => ({ url, caption })),
+    coverAlt: imageAlt(p, { caption: images[0]?.caption }),
+    images: images.map(({ url, caption }, index) => ({ url, caption, alt: imageAlt(p, { caption, index }) })),
+    floorPlans: m.filter((x) => x.kind === "floor_plan").map(({ url, caption }) => ({ url, caption, alt: imageAlt(p, { caption, kind: "floor_plan" }) })),
     documents: owner ? m.filter((x) => x.kind === "document").map(({ url, caption }) => ({ url, caption })) : [],
     listedBy: p.listed_by,
     status: p.status,

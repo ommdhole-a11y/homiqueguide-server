@@ -629,3 +629,40 @@ test("admin uses the same listing form: create, photos, publish, edit live witho
   const owner = await signup("owner");
   assert.equal((await owner.call("GET", "/api/admin/listings")).status, 401, "member accounts never reach admin listings");
 });
+
+test("listing photos get keyword file names and alt text from the listing", async () => {
+  const owner = await signup("owner");
+  const created = await owner.call("POST", "/api/app/properties", { ...listing, bhk: 3, locality: "Baner", city: "Pune" });
+  const id = created.body.data.id;
+  const up = await owner.upload(await photo(), "IMG_2041.png", `?use=listing&property=${id}`);
+  assert.equal(up.status, 201, JSON.stringify(up.body));
+  assert.match(up.body.data.url, /^\/uploads\/properties\/pune\/3-bhk-flat-for-sale-in-baner-pune-[a-z0-9]{6}\.webp$/);
+  const up2 = await owner.upload(await photo(), "b.png", `?use=listing&property=${id}`);
+  assert.notEqual(up2.body.data.url, up.body.data.url, "each photo gets its own name");
+
+  // Someone else's listing id does not name the file after that listing.
+  const other = await signup("owner");
+  const foreign = await other.upload(await photo(), "c.png", `?use=listing&property=${id}`);
+  assert.match(foreign.body.data.url, /^\/uploads\/properties\/\d{4}\/\d{2}\//);
+
+  await owner.call("PUT", `/api/app/properties/${id}/media`, {
+    items: [
+      { kind: "image", url: up.body.data.url },
+      { kind: "image", url: up2.body.data.url, caption: "Living room" },
+    ],
+  });
+  const mine = await owner.call("GET", `/api/app/properties/${id}`);
+  assert.equal(mine.body.data.images[0].alt, "3 BHK Flat for Sale in Baner, Pune");
+  assert.equal(mine.body.data.images[1].alt, "Living room – 3 BHK Flat for Sale in Baner, Pune");
+  assert.equal(mine.body.data.coverAlt, "3 BHK Flat for Sale in Baner, Pune");
+
+  // Admin banner uploads can be named after the banner title.
+  const fd = new FormData();
+  fd.append("file", new Blob([await photo()]), "hero.png");
+  const banner = await fetch(`${base}/api/uploads?scope=banners&name=${encodeURIComponent("Homes in Pune – festive offers!")}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${adminToken}` },
+    body: fd,
+  }).then((r) => r.json());
+  assert.match(banner.data.url, /^\/uploads\/banners\/home\/homes-in-pune-festive-offers-[a-z0-9]{6}\.webp$/);
+});

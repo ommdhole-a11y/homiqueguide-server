@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import db, { uploadsDir } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { PUBLIC_SCOPES, putFile, removeFiles, urlFor, keyFromUrl } from "../lib/storage.js";
+import { listingImageName, seoSlug } from "../lib/seo.js";
 
 const router = Router();
 
@@ -52,10 +53,13 @@ export const variantKeys = (key) => [key, ...VARIANT_WIDTHS.map((w) => key.repla
 
 // Converts a photo to WebP, stores it with its smaller copies under
 // <scope>/<yyyy>/<mm>/<id>.webp and returns the main file's details.
-export async function saveAsWebp(input, { scope = "properties", id = nanoid(16), by = null } = {}) {
+// folder/name: search-friendly location for the file (see lib/seo.js);
+// without them the file goes to <scope>/<yyyy>/<mm>/<random id>.webp.
+export async function saveAsWebp(input, { scope = "properties", id = nanoid(16), by = null, folder = "", name = "" } = {}) {
   if (!PUBLIC_SCOPES.includes(scope)) throw new Error("Unknown upload scope.");
   const now = new Date();
-  const key = `${scope}/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${id}.webp`;
+  const dated = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  const key = `${scope}/${folder || dated}/${name || id}.webp`;
   const main = await toWebp(input, MAX_SIDE);
   const files = [[key, main.data]];
   for (const w of VARIANT_WIDTHS) files.push([variantKeys(key)[files.length], (await toWebp(main.data, w)).data]);
@@ -107,7 +111,16 @@ router.post("/", requireAuth, (req, res) => {
     }
 
     try {
-      const saved = scope === "document" ? await savePrivateWebp(req.file.buffer) : await saveAsWebp(req.file.buffer, { scope, by: req.user.id });
+      // ?property=<id> (listing photos) or ?name=<title> (banners, blog) gives a search-friendly file name.
+      let named = {};
+      if (scope === "properties" && req.query.property) {
+        const p = db.prepare("SELECT * FROM properties WHERE id = ?").get(String(req.query.property));
+        if (p) named = listingImageName(p);
+      } else if (scope !== "document" && req.query.name) {
+        const base = seoSlug(String(req.query.name).slice(0, 200), 60);
+        if (base) named = { folder: scope === "banners" ? "home" : "posts", name: `${base}-${nanoid(6).toLowerCase().replace(/[^a-z0-9]/g, "x")}` };
+      }
+      const saved = scope === "document" ? await savePrivateWebp(req.file.buffer) : await saveAsWebp(req.file.buffer, { scope, by: req.user.id, ...named });
       res.status(201).json({ data: { ...saved, kind: "image", originalSize: req.file.size } });
     } catch {
       res.status(400).json({ error: "This image could not be processed. Please try another file." });

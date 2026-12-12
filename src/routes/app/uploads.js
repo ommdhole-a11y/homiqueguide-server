@@ -10,6 +10,8 @@ import multer from "multer";
 import { nanoid } from "nanoid";
 import { uploadsDir } from "../../db.js";
 import { saveAsWebp, savePrivateWebp } from "../uploads.js";
+import { findPropertyFor, canEditProperty } from "../../lib/access.js";
+import { listingImageName } from "../../lib/seo.js";
 import { rateLimit } from "../../lib/security.js";
 
 const router = Router();
@@ -39,10 +41,15 @@ router.post("/", perAccount, (req, res) => {
         fs.writeFileSync(path.join(uploadsDir, name), req.file.buffer);
         return res.status(201).json({ data: { url: `/uploads/${name}`, kind: "pdf", size: req.file.size } });
       }
-      const saved =
-        req.query.use === "listing"
-          ? await saveAsWebp(req.file.buffer, { scope: "properties", by: req.account.id })
-          : await savePrivateWebp(req.file.buffer);
+      let saved;
+      if (req.query.use === "listing") {
+        // ?property=<id> names the file after the listing (search-friendly URL).
+        const p = req.query.property ? findPropertyFor(req.account.id, String(req.query.property)) : null;
+        const named = p && canEditProperty(req.account.id, p) ? listingImageName(p) : {};
+        saved = await saveAsWebp(req.file.buffer, { scope: "properties", by: req.account.id, ...named });
+      } else {
+        saved = await savePrivateWebp(req.file.buffer);
+      }
       res.status(201).json({ data: { ...saved, kind: "image" } });
     } catch {
       res.status(400).json({ error: "This file could not be processed. Please try another one." });
