@@ -1,4 +1,5 @@
 import { SEED_BLOG_POSTS } from "./seed/blogPosts.js";
+import { BLOG_REWRITES_DEC_2026 } from "./seed/blogRewrites.js";
 // Numbered schema migrations. Each runs once, inside a transaction, and is
 // recorded in schema_migrations. Never edit a migration that has shipped:
 // add a new one instead.
@@ -592,6 +593,18 @@ export const MIGRATIONS = [
         meta_title, meta_description, status, published_at, faqs) VALUES (?, 'India', ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?)`);
       for (const p of SEED_BLOG_POSTS) {
         insert.run(`seed-${p.slug}`, p.category, p.slug, p.title, p.excerpt, p.content.trim(), p.metaTitle, p.metaDescription, p.date, JSON.stringify(p.faqs || []));
+      }
+    },
+  },
+  {
+    // December 2026 rewrite of the eight starting articles: current rules and
+    // rates, more FAQs, and internal links (see seed/blogRewrites.js).
+    id: "009_blog_rewrite_dec_2026",
+    up(db) {
+      const update = db.prepare(`UPDATE blog_posts SET title = ?, excerpt = ?, content = ?, meta_title = ?,
+        meta_description = ?, faqs = ?, updated_at = datetime('now') WHERE region = 'India' AND slug = ?`);
+      for (const p of BLOG_REWRITES_DEC_2026) {
+        update.run(p.title, p.excerpt, p.content.trim(), p.metaTitle, p.metaDescription, JSON.stringify(p.faqs), p.slug);
       }
     },
   },

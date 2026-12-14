@@ -828,7 +828,7 @@ test("blog posts: starting articles published; admin creates, edits, drafts and 
   assert.equal(list.body.data[0].content, undefined, "list has no full text");
   const one = await pub.call("GET", "/api/public/India/posts/buying/first-time-home-buyer-checklist");
   assert.ok(one.body.data.words > 1200);
-  assert.equal(one.body.data.faqs.length, 3);
+  assert.equal(one.body.data.faqs.length, 7);
 
   assert.equal((await pub.call("POST", "/api/blog", { title: "x" })).status, 401, "admin only");
   const bad = await admin("POST", "/api/blog", { title: "Hi", category: "nope", status: "published" });
