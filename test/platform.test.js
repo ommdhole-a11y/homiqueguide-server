@@ -735,3 +735,23 @@ test("accounts without a mobile number (Google sign-ups) can add one; it must be
   assert.equal(ok.body.data.phoneVerified, false);
   assert.equal((await a.call("GET", "/api/account/me")).body.data.phone, "+919811100055");
 });
+
+test("signup needs no email code; the email starts unverified", async () => {
+  const c = client();
+  const phone = String(++seq);
+  const sent = await c.call("POST", "/api/account/otp/send", { phone, purpose: "signup" });
+  const ok = await c.call("POST", "/api/account/otp/verify-signup", { phone, code: sent.body.devCode });
+  resetRateLimits();
+  const r = await c.call("POST", "/api/account/register", {
+    name: "No Code",
+    email: `nocode${phone}@test.dev`,
+    phone,
+    password: "Secret123",
+    confirmPassword: "Secret123",
+    accountType: "buyer",
+    acceptTerms: true,
+    phoneTicket: ok.body.data.phoneTicket,
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.data.emailVerified, false);
+});

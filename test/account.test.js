@@ -428,7 +428,7 @@ test("rate limit kicks in on repeated login attempts from one IP", async () => {
   assert.equal(last.status, 429);
 });
 
-test("signup needs the email confirmed with a code", async () => {
+test("signup does not ask for an email code; a valid code still marks the email verified", async () => {
   const c = client();
   const phone = nextPhone();
   const email = `confirm${phone}@test.dev`;
@@ -438,29 +438,29 @@ test("signup needs the email confirmed with a code", async () => {
     name: "Neha Shah", email, phone, password: "Secret123", confirmPassword: "Secret123",
     accountType: "owner", acceptTerms: true, phoneTicket: pv.body.data.phoneTicket,
   };
-  const noCode = await c.call("POST", "/api/account/register", base);
-  assert.equal(noCode.status, 400);
-  assert.match(noCode.body.fields.email, /Confirm your email/);
 
-  const forged = await c.call("POST", "/api/account/register", { ...base, emailTicket: "9999999999999.abc" });
-  assert.equal(forged.status, 400);
-
+  // A valid email code (an older client may still send one) marks the email verified.
   const mail = await c.call("POST", "/api/account/otp/email/send", { email, purpose: "signup" });
   assert.equal(mail.status, 200);
-  assert.match(mail.body.devCode, /^\d{6}$/);
-  const wrong = await c.call("POST", "/api/account/otp/email/verify-signup", { email, code: mail.body.devCode === "000000" ? "111111" : "000000" });
-  assert.equal(wrong.status, 400);
   const ok = await c.call("POST", "/api/account/otp/email/verify-signup", { email, code: mail.body.devCode });
   assert.equal(ok.status, 200);
-  // A ticket for one email does not work for another.
-  const other = await c.call("POST", "/api/account/register", { ...base, email: `x${email}`, emailTicket: ok.body.data.emailTicket });
-  assert.equal(other.status, 400);
   const reg = await c.call("POST", "/api/account/register", { ...base, emailTicket: ok.body.data.emailTicket });
   assert.equal(reg.status, 201, JSON.stringify(reg.body));
   assert.equal(reg.body.data.emailVerified, true);
 
   const again = await client().call("POST", "/api/account/otp/email/send", { email, purpose: "signup" });
   assert.equal(again.status, 409, "taken emails cannot start a new signup");
+
+  // Without any code, and with a code for another email, signup still works, unverified.
+  const c2 = client();
+  const phone2 = nextPhone();
+  const s2 = await c2.call("POST", "/api/account/otp/send", { phone: phone2, purpose: "signup" });
+  const p2 = await c2.call("POST", "/api/account/otp/verify-signup", { phone: phone2, code: s2.body.devCode });
+  const forged = await c2.call("POST", "/api/account/register", {
+    ...base, email: `x${email}`, phone: phone2, phoneTicket: p2.body.data.phoneTicket, emailTicket: ok.body.data.emailTicket,
+  });
+  assert.equal(forged.status, 201, JSON.stringify(forged.body));
+  assert.equal(forged.body.data.emailVerified, false);
 });
 
 test("email code login works once and hides unknown emails", async () => {

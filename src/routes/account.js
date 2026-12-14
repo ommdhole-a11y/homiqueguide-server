@@ -253,9 +253,9 @@ router.post("/register", limitRegister, async (req, res) => {
   const phoneVerified = smsConfigured() ? checkSignupPhoneTicket(phone, b.phoneTicket) : false;
   if (smsConfigured() && phone && !phoneVerified) errors.phone = "Verify your mobile number with the OTP.";
   // When email works, the email must be confirmed with a code too.
-  const emailVerified = emailConfigured() ? checkSignupPhoneTicket(emailTarget(email), b.emailTicket) : false;
-  // A taken email gets the clearer 409 below instead.
-  if (emailConfigured() && email && !emailVerified && !getUserByEmail(email)) errors.email = "Confirm your email with the code we sent.";
+  // No email code at signup (owner's decision): a ticket, if a client still sends one, marks the email verified.
+  // The email is confirmed later by logging in with an email code or resetting the password.
+  const emailVerified = emailConfigured() && b.emailTicket ? checkSignupPhoneTicket(emailTarget(email), b.emailTicket) : false;
 
   if (Object.keys(errors).length) return fail(res, 400, "Please fix the highlighted fields.", { fields: errors });
 
