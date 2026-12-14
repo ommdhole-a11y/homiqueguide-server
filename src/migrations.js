@@ -516,6 +516,13 @@ export const MIGRATIONS = [
       addColumn(db, "properties", "preferred_tenants", "TEXT NOT NULL DEFAULT ''");
     },
   },
+  {
+    // Possession is a buying detail; rentals, projects and plots never show it.
+    id: "006_no_possession_for_rent",
+    up(db) {
+      db.prepare("UPDATE properties SET possession = '' WHERE possession <> '' AND (purpose <> 'sale' OR category = 'land')").run();
+    },
+  },
 ];
 
 export function runMigrations(db) {

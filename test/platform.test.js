@@ -777,7 +777,8 @@ test("quick rent post: no title or description needed; rent details saved and sh
 
   // Step-by-step form: the first save knows only type and place; the draft's
   // address follows the BHK added next, but a listing that went live keeps its URL.
-  const draft = await owner.call("POST", "/api/app/properties", { purpose: "rent", category: "residential", type: "Apartment", city: "Pune", locality: "Wakad" });
+  const draft = await owner.call("POST", "/api/app/properties", { purpose: "rent", category: "residential", type: "Apartment", city: "Pune", locality: "Wakad", possession: "ready" });
+  assert.equal(draft.body.data.possession, "", "rentals have no possession");
   assert.equal(draft.status, 201, JSON.stringify(draft.body));
   assert.match(draft.body.data.slug, /^flat-for-rent-in-wakad-pune-/);
   const step2 = await owner.call("PUT", `/api/app/properties/${draft.body.data.id}`, { ...draft.body.data, bhk: 3, price: 30000 });

@@ -104,6 +104,9 @@ export function readFields(b, existing = {}) {
     Object.assign(v, { deposit: null, furnishing: "", floor_no: null, property_age: "", bhk: null, balconies: null, bathrooms: null });
   }
   if (purpose !== "rent") Object.assign(v, { deposit: null, available_from: "", preferred_tenants: "" });
+  // Possession (ready / under construction) is a buying question: rentals and
+  // projects use "available from" and the project status instead.
+  if (purpose !== "sale" || v.category === "land") v.possession = "";
   // Posted without a title: name it from the details ("2 BHK flat for rent in Baner, Pune").
   // An auto title the lister never changed follows the details (adding BHK later updates it).
   const wasAuto = existing.title && existing.purpose !== "project" && existing.title === autoTitle(existing).slice(0, 150);
