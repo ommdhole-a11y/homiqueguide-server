@@ -25,7 +25,21 @@ jobs:
       # The key is restricted on the server: it can only run the deploy
       # script, and only for the app name sent here.
       - name: Deploy api
-        run: ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes root@187.127.174.190 api
+        # Retries only when the SSH connection itself fails (exit 255), e.g. a
+        # connection that never opens. A failing deploy script is not retried.
+        run: |
+          for attempt in 1 2 3; do
+            set +e
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+              root@187.127.174.190 api
+            code=$?
+            set -e
+            if [ "$code" != 255 ]; then exit "$code"; fi
+            echo "SSH connection failed (attempt $attempt), retrying in 20s"
+            sleep 20
+          done
+          exit 255
 
       - name: Check site is up
         run: |
