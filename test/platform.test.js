@@ -796,3 +796,26 @@ test("quick rent post: no title or description needed; rent details saved and sh
   assert.equal(sale.body.data.deposit, null);
   assert.equal(sale.body.data.slug, p.slug, "a listing that went live keeps its address");
 });
+
+test("blog posts: daily view count, like toggle, comments need an account", async () => {
+  const anon = client();
+  const url = "/api/public/India/blog/buying/first-time-home-buyer-checklist";
+  assert.equal((await anon.call("POST", `${url}/view`)).body.data.views, 1);
+  assert.equal((await anon.call("POST", `${url}/view`)).body.data.views, 1, "same visitor, same day: counted once");
+  assert.equal((await anon.call("POST", `${url}/like`)).body.data.likes, 1);
+  const off = await anon.call("POST", `${url}/like`);
+  assert.deepEqual(off.body.data, { liked: false, likes: 0 });
+  assert.equal((await anon.call("POST", `${url}/comments`, { body: "Nice" })).status, 401);
+  assert.equal((await anon.call("GET", "/api/public/India/blog/Bad_Slug/x")).status, 400);
+
+  const reader = await signup("buyer", { name: "Asha Reader" });
+  const made = await reader.call("POST", `${url}/comments`, { body: "Very useful checklist." });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.data.name, "Asha Reader");
+  const seen = await anon.call("GET", url);
+  assert.equal(seen.body.data.comments.length, 1);
+  assert.equal(seen.body.data.comments[0].mine, false);
+  assert.equal((await anon.call("DELETE", `${url}/comments/${made.body.data.id}`)).status, 401);
+  assert.equal((await reader.call("DELETE", `${url}/comments/${made.body.data.id}`)).status, 204);
+  assert.equal((await anon.call("GET", url)).body.data.comments.length, 0);
+});

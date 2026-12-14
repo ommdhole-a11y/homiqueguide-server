@@ -523,6 +523,42 @@ export const MIGRATIONS = [
       db.prepare("UPDATE properties SET possession = '' WHERE possession <> '' AND (purpose <> 'sale' OR category = 'land')").run();
     },
   },
+  {
+    // Blog posts (written in the site code) get views, likes and comments here.
+    // post_key is "region:category/slug".
+    id: "007_blog_engagement",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS blog_stats (
+          post_key TEXT PRIMARY KEY,
+          views INTEGER NOT NULL DEFAULT 0,
+          likes INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS blog_views (
+          post_key TEXT NOT NULL,
+          day TEXT NOT NULL,
+          visitor_hash TEXT NOT NULL,
+          PRIMARY KEY (post_key, day, visitor_hash)
+        );
+        CREATE TABLE IF NOT EXISTS blog_likes (
+          post_key TEXT NOT NULL,
+          who TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (post_key, who)
+        );
+        CREATE TABLE IF NOT EXISTS blog_comments (
+          id TEXT PRIMARY KEY,
+          post_key TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          deleted_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_blog_comments_post ON blog_comments (post_key, created_at);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db) {

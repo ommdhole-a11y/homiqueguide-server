@@ -7,7 +7,7 @@ import crypto from "crypto";
 import { nanoid } from "nanoid";
 import { rateLimit, clientIp, userAgent, audit } from "../lib/security.js";
 import { normalizeEmail, normalizePhone, cleanString } from "../lib/validate.js";
-import { loadAccount } from "../lib/accounts.js";
+import { loadAccount, requireAccount } from "../lib/accounts.js";
 import { createListingLead } from "../lib/leads.js";
 import { listingContact } from "../lib/listingContact.js";
 import { shareImage } from "../lib/shareImage.js";
@@ -219,6 +219,81 @@ router.post("/:region/properties/:slug/report", requireRegion, limitReport, load
     nanoid(), property.id, req.account?.id || null, reason, cleanString(req.body?.details, 1000)
   );
   res.status(201).json({ message: "Thanks. Our team will review this listing." });
+});
+
+// ---- Blog engagement: views, likes, comments ----
+const limitLike = rateLimit({ name: "blog-like", limit: 60, windowMs: 60 * 60_000 });
+const limitComment = rateLimit({ name: "blog-comment", limit: 10, windowMs: 60 * 60_000 });
+const BLOG_PART = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function blogKey(req, res, next) {
+  const { category, slug } = req.params;
+  if (!BLOG_PART.test(category) || !BLOG_PART.test(slug) || category.length > 60 || slug.length > 140) {
+    return res.status(400).json({ error: "Unknown post." });
+  }
+  req.postKey = `${req.region}:${category}/${slug}`;
+  next();
+}
+// Signed-in readers like as themselves; others by a hashed IP + browser (no cookies).
+const likerId = (req) => (req.account ? `u:${req.account.id}` : `v:${crypto.createHash("sha256").update(`${clientIp(req)}|${userAgent(req)}`).digest("hex").slice(0, 32)}`);
+const blogStats = (key) => db.prepare("SELECT views, likes FROM blog_stats WHERE post_key = ?").get(key) || { views: 0, likes: 0 };
+const ensureStats = (key) => db.prepare("INSERT OR IGNORE INTO blog_stats (post_key) VALUES (?)").run(key);
+const mapComment = (c, account) => ({ id: c.id, name: c.name, body: c.body, createdAt: c.created_at, mine: !!account && c.user_id === account.id });
+const BLOG = "/:region/blog/:category/:slug";
+
+router.get(BLOG, requireRegion, blogKey, loadAccount, (req, res) => {
+  const comments = db
+    .prepare("SELECT * FROM blog_comments WHERE post_key = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200")
+    .all(req.postKey)
+    .map((c) => mapComment(c, req.account));
+  const liked = !!db.prepare("SELECT 1 FROM blog_likes WHERE post_key = ? AND who = ?").get(req.postKey, likerId(req));
+  res.set("Cache-Control", "no-store").json({ data: { ...blogStats(req.postKey), liked, comments, signedIn: !!req.account } });
+});
+
+// One view per visitor per post per day.
+router.post(`${BLOG}/view`, requireRegion, blogKey, limitView, (req, res) => {
+  const day = new Date().toISOString().slice(0, 10);
+  const visitor = crypto.createHash("sha256").update(`${clientIp(req)}|${userAgent(req)}|${day}`).digest("hex").slice(0, 32);
+  const r = db.prepare("INSERT OR IGNORE INTO blog_views (post_key, day, visitor_hash) VALUES (?, ?, ?)").run(req.postKey, day, visitor);
+  if (r.changes) {
+    ensureStats(req.postKey);
+    db.prepare("UPDATE blog_stats SET views = views + 1 WHERE post_key = ?").run(req.postKey);
+  }
+  res.json({ data: blogStats(req.postKey) });
+});
+
+// Like / unlike.
+router.post(`${BLOG}/like`, requireRegion, blogKey, limitLike, loadAccount, (req, res) => {
+  const who = likerId(req);
+  ensureStats(req.postKey);
+  const liked = db.transaction(() => {
+    if (db.prepare("DELETE FROM blog_likes WHERE post_key = ? AND who = ?").run(req.postKey, who).changes) {
+      db.prepare("UPDATE blog_stats SET likes = MAX(0, likes - 1) WHERE post_key = ?").run(req.postKey);
+      return false;
+    }
+    db.prepare("INSERT INTO blog_likes (post_key, who) VALUES (?, ?)").run(req.postKey, who);
+    db.prepare("UPDATE blog_stats SET likes = likes + 1 WHERE post_key = ?").run(req.postKey);
+    return true;
+  })();
+  res.json({ data: { liked, likes: blogStats(req.postKey).likes } });
+});
+
+// Comments need an account, so every comment has a real person behind it.
+router.post(`${BLOG}/comments`, requireRegion, blogKey, limitComment, loadAccount, requireAccount, (req, res) => {
+  const body = cleanString(req.body?.body, 1000).trim();
+  if (body.length < 2) return res.status(400).json({ error: "Write a comment first." });
+  const name = cleanString(req.account.name || "Reader", 80);
+  const id = nanoid();
+  db.prepare("INSERT INTO blog_comments (id, post_key, user_id, name, body) VALUES (?, ?, ?, ?, ?)").run(id, req.postKey, req.account.id, name, body);
+  res.status(201).json({ data: mapComment(db.prepare("SELECT * FROM blog_comments WHERE id = ?").get(id), req.account) });
+});
+
+router.delete(`${BLOG}/comments/:id`, requireRegion, blogKey, loadAccount, requireAccount, (req, res) => {
+  const r = db
+    .prepare("UPDATE blog_comments SET deleted_at = datetime('now') WHERE id = ? AND post_key = ? AND user_id = ? AND deleted_at IS NULL")
+    .run(req.params.id, req.postKey, req.account.id);
+  if (!r.changes) return res.status(404).json({ error: "Comment not found." });
+  res.status(204).end();
 });
 
 export default router;
