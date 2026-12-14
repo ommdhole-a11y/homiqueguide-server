@@ -508,6 +508,14 @@ export const MIGRATIONS = [
       addColumn(db, "properties", "whatsapp_phone", "TEXT NOT NULL DEFAULT ''");
     },
   },
+  {
+    // Rental listings: when it can be moved into, and who the owner prefers.
+    id: "005_rent_details",
+    up(db) {
+      addColumn(db, "properties", "available_from", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "properties", "preferred_tenants", "TEXT NOT NULL DEFAULT ''");
+    },
+  },
 ];
 
 export function runMigrations(db) {

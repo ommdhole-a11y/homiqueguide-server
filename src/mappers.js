@@ -52,6 +52,8 @@ export function mapProperty(row) {
     priceNegotiable: Boolean(row.price_negotiable),
     maintenance: row.maintenance ?? null,
     deposit: row.deposit ?? null,
+    availableFrom: row.available_from || "",
+    preferredTenants: row.preferred_tenants || "",
     possession: row.possession || "",
     propertyAge: row.property_age || "",
     // New-project listings (purpose "project").

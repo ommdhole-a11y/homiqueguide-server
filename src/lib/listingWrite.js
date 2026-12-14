@@ -5,7 +5,7 @@
 import { nanoid } from "nanoid";
 import db from "../db.js";
 import { normalizeRegion } from "../middleware/auth.js";
-import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, slugify } from "./properties.js";
+import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, TENANTS, slugify, autoTitle } from "./properties.js";
 import { keyFromUrl } from "./storage.js";
 import { str, text, num, oneOf } from "../routes/app/helpers.js";
 import { normalizePhone } from "./validate.js";
@@ -14,6 +14,14 @@ const AMENITY_MAX = 40;
 export const MEDIA_MAX = { image: 30, floor_plan: 10, document: 10 };
 const flatUpload = /^\/uploads\/[A-Za-z0-9_-]+\.(webp|pdf)$/;
 const videoUrl = /^https:\/\/(www\.)?(youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|vimeo\.com\/)[\w\-?=&/.]+$/i;
+
+// YYYY-MM-DD that exists on the calendar (no 31 February).
+const realDate = (s) => {
+  const m = /^(20\d\d)-(\d\d)-(\d\d)$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+};
 
 const asList = (value, fallbackJson) => {
   if (value === null || value === undefined) {
@@ -76,6 +84,8 @@ export function readFields(b, existing = {}) {
     contact_name: str(pick("contactName", existing.contact_name || ""), 80),
     contact_phone: str(pick("contactPhone", existing.contact_phone || ""), 20),
     whatsapp_phone: str(pick("whatsappPhone", existing.whatsapp_phone || ""), 20),
+    available_from: str(pick("availableFrom", existing.available_from || ""), 10),
+    preferred_tenants: oneOf(pick("preferredTenants", existing.preferred_tenants || ""), TENANTS, ""),
     // Property listings are on the India site only.
     region: normalizeRegion(pick("region", existing.region)) || "India",
   };
@@ -93,7 +103,11 @@ export function readFields(b, existing = {}) {
   } else {
     Object.assign(v, { deposit: null, furnishing: "", floor_no: null, property_age: "", bhk: null, balconies: null, bathrooms: null });
   }
-  if (purpose !== "rent") v.deposit = null;
+  if (purpose !== "rent") Object.assign(v, { deposit: null, available_from: "", preferred_tenants: "" });
+  // Posted without a title: name it from the details ("2 BHK flat for rent in Baner, Pune").
+  // An auto title the lister never changed follows the details (adding BHK later updates it).
+  const wasAuto = existing.title && existing.purpose !== "project" && existing.title === autoTitle(existing).slice(0, 150);
+  if (!isProject && (!v.title || (wasAuto && v.title === existing.title))) v.title = autoTitle(v).slice(0, 150);
 
   for (const [k, label] of [
     ["price", "price"], ["price_max", "maximum price"], ["maintenance", "maintenance"], ["deposit", "deposit"], ["bhk", "BHK"],
@@ -118,6 +132,7 @@ export function readFields(b, existing = {}) {
   if (v.price_max != null && v.price != null && v.price_max < v.price) errors.price_max = "The highest price must be more than the starting price.";
   if (v.area_max != null && v.carpet_area != null && v.area_max < v.carpet_area) errors.area_max = "The largest unit must be bigger than the smallest.";
   if (v.possession_date && !/^20\d\d-(0[1-9]|1[0-2])$/.test(v.possession_date)) errors.possession_date = "Choose a month and year.";
+  if (v.available_from && !realDate(v.available_from)) errors.available_from = "Choose a date.";
   return { v, errors };
 }
 
@@ -127,6 +142,7 @@ const keyMap = {
   area_max: "areaMax", rera_number: "reraNumber", project_status: "projectStatus", possession_date: "possessionDate",
   total_units: "totalUnits", total_towers: "totalTowers", project_area: "projectArea", builder_name: "builderName",
   contact_name: "contactName", contact_phone: "contactPhone", whatsapp_phone: "whatsappPhone",
+  available_from: "availableFrom", preferred_tenants: "preferredTenants",
 };
 export const fieldErrors = (errors) => Object.fromEntries(Object.entries(errors).map(([k, m]) => [keyMap[k] || k, m]));
 
@@ -140,11 +156,16 @@ const COLS = [
   "price_negotiable", "maintenance", "deposit", "possession", "property_age", "locality", "address", "pincode", "latitude",
   "longitude", "video_url", "price_max", "area_max", "rera_number", "project_status", "possession_date", "configurations",
   "total_units", "total_towers", "project_area", "builder_name", "contact_name", "contact_phone", "whatsapp_phone",
+  "available_from", "preferred_tenants",
 ];
 
 export function makeSlug(v, id) {
-  const lead = v.purpose === "project" ? "" : v.bhk ? `${v.bhk}-bhk-` : "";
-  return `${slugify(`${lead}${v.title}-${v.locality}-${v.city}`) || "property"}-${id.slice(0, 6).toLowerCase()}`;
+  const title = String(v.title || "");
+  const lead = v.purpose === "project" || /\bbhk\b/i.test(title) ? "" : v.bhk ? `${v.bhk}-bhk-` : "";
+  // Auto titles already name the place ("… in Baner, Pune"): do not repeat it.
+  const has = (w) => w && title.toLowerCase().includes(String(w).toLowerCase());
+  const place = [v.locality, v.city].filter((w) => !has(w)).join("-");
+  return `${slugify(`${lead}${title}-${place}`) || "property"}-${id.slice(0, 6).toLowerCase()}`;
 }
 
 export function insertListing(v, { owner = null, org = null, listedBy, createdBy, moderation = "draft" }) {
@@ -177,6 +198,9 @@ export function updateListing(id, v, { backToDraft = false } = {}) {
        status = CASE WHEN @back THEN 'Draft' ELSE status END,
        updated_at=datetime('now') WHERE id=@id`
   ).run({ ...v, id, price: v.price ?? 0, location: location(v), area: areaOf(v), back: backToDraft ? 1 : 0 });
+  // Until a listing has ever been public its address can follow the details
+  // (the first save knows only type and place; BHK comes a step later).
+  db.prepare("UPDATE properties SET slug = ? WHERE id = ? AND approved_at IS NULL AND status = 'Draft' AND moderation_status IN ('draft', 'changes_requested')").run(makeSlug(v, id), id);
 }
 
 // A photo must be one of our stored images; documents and PDFs stay on the API server.

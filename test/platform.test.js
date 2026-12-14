@@ -755,3 +755,43 @@ test("signup needs no email code; the email starts unverified", async () => {
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.data.emailVerified, false);
 });
+
+test("quick rent post: no title or description needed; rent details saved and shown", async () => {
+  const owner = await signup("owner");
+  const bad = await owner.call("POST", "/api/app/properties", {
+    purpose: "rent", category: "residential", type: "Apartment", city: "Pune", locality: "Baner", availableFrom: "2027-02-31x",
+  });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.fields.availableFrom);
+
+  const p = await liveListing(owner, {
+    title: "", description: "", purpose: "rent", price: 25000, deposit: 50000, bhk: 2, carpetArea: 900,
+    furnishing: "semi", availableFrom: "2027-01-15", preferredTenants: "family",
+  });
+  assert.equal(p.title, "2 BHK flat for rent in Baner, Pune");
+  assert.match(p.slug, /^2-bhk-flat-for-rent-in-baner-pune-[a-z0-9_-]{6}$/i, p.slug);
+  assert.match(p.description, /Monthly rent ₹25,000 with a security deposit of ₹50,000/);
+  assert.match(p.description, /Available from 15 January 2027/);
+  assert.equal(p.availableFrom, "2027-01-15");
+  assert.equal(p.preferredTenants, "family");
+
+  // Step-by-step form: the first save knows only type and place; the draft's
+  // address follows the BHK added next, but a listing that went live keeps its URL.
+  const draft = await owner.call("POST", "/api/app/properties", { purpose: "rent", category: "residential", type: "Apartment", city: "Pune", locality: "Wakad" });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  assert.match(draft.body.data.slug, /^flat-for-rent-in-wakad-pune-/);
+  const step2 = await owner.call("PUT", `/api/app/properties/${draft.body.data.id}`, { ...draft.body.data, bhk: 3, price: 30000 });
+  assert.equal(step2.status, 200, JSON.stringify(step2.body));
+  assert.equal(step2.body.data.title, "3 BHK flat for rent in Wakad, Pune");
+  assert.match(step2.body.data.slug, /^3-bhk-flat-for-rent-in-wakad-pune-/);
+
+  const pub = await client().call("GET", `/api/public/india/properties/${p.slug}`);
+  assert.equal(pub.body.data.preferredTenants, "family");
+
+  // Switched to "Sell": rent-only details are cleared.
+  const sale = await owner.call("PUT", `/api/app/properties/${p.id}`, { purpose: "sale", price: 9000000 });
+  assert.equal(sale.status, 200, JSON.stringify(sale.body));
+  assert.equal(sale.body.data.availableFrom, "");
+  assert.equal(sale.body.data.deposit, null);
+  assert.equal(sale.body.data.slug, p.slug, "a listing that went live keeps its address");
+});

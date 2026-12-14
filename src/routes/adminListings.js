@@ -6,7 +6,7 @@ import db from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { audit } from "../lib/security.js";
 import { notify } from "../lib/notify.js";
-import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, mapListing, missingForSubmit } from "../lib/properties.js";
+import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, mapListing, missingForSubmit, fillAutoText } from "../lib/properties.js";
 import { readFields, fieldErrors, insertListing, updateListing, replaceMedia } from "../lib/listingWrite.js";
 import { page } from "./app/helpers.js";
 
@@ -93,7 +93,7 @@ router.put("/:id/media", (req, res) => {
 router.post("/:id/publish", (req, res) => {
   const p = load(req.params.id);
   if (!p) return res.status(404).json({ error: "Listing not found." });
-  const missing = missingForSubmit(p);
+  const missing = missingForSubmit(fillAutoText(p));
   if (missing.length) return res.status(400).json({ error: "Some details are missing.", missing });
   db.prepare(
     `UPDATE properties SET moderation_status = 'approved', moderation_note = '', status = 'Active', paused = 0,

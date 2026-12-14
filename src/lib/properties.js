@@ -13,6 +13,7 @@ export const TYPES = {
   land: ["Residential Plot", "Commercial Plot", "Agricultural Land", "Industrial Plot"],
 };
 export const FURNISHING = ["", "unfurnished", "semi", "full"];
+export const TENANTS = ["", "any", "family", "bachelors", "company"];
 export const FACING = ["", "north", "south", "east", "west", "north-east", "north-west", "south-east", "south-west"];
 
 const parse = (s, f) => {
@@ -94,6 +95,8 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     videoUrl: p.video_url,
     coverUrl: p.cover_url || images[0]?.url || "",
     coverAlt: imageAlt(p, { caption: images[0]?.caption }),
+    availableFrom: p.available_from || "",
+    preferredTenants: p.preferred_tenants || "",
     contactName: p.contact_name || "",
     contactPhone: p.contact_phone || "",
     whatsappPhone: p.whatsapp_phone || "",
@@ -124,6 +127,63 @@ export function slugify(t) {
     .slice(0, 80);
 }
 
+const TYPE_WORDS = { Apartment: "flat" };
+const typeWord = (t) => TYPE_WORDS[t] || String(t || "property").toLowerCase();
+const inrText = (n) => (n >= 1e7 ? `₹${+(n / 1e7).toFixed(2)} Cr` : n >= 1e5 ? `₹${+(n / 1e5).toFixed(2)} lakh` : `₹${Math.round(n).toLocaleString("en-IN")}`);
+const UNIT_WORDS = { sqft: "sq ft", sqm: "sq m", sqyd: "sq yd", acre: "acre" };
+
+// A plain title from the details, for listings posted without one:
+// "2 BHK flat for rent in Baner, Pune".
+export function autoTitle(v) {
+  const place = [v.locality, v.city].filter(Boolean).join(", ");
+  if (v.purpose === "project") return [v.builder_name, "new project", place && `in ${place}`].filter(Boolean).join(" ");
+  const bhk = v.category === "residential" && v.bhk != null ? (v.bhk === 0 ? "1 RK " : `${v.bhk} BHK `) : "";
+  return `${bhk}${typeWord(v.type)} for ${v.purpose === "rent" ? "rent" : "sale"}${place ? ` in ${place}` : ""}`.replace(/^./, (c) => c.toUpperCase());
+}
+
+// A factual description built only from what the lister entered, used when they
+// skip writing one. Nothing is added that the listing does not say.
+export function autoDescription(p) {
+  const unit = UNIT_WORDS[p.area_unit] || "sq ft";
+  const place = [p.locality, p.city].filter(Boolean).join(", ");
+  const out = [];
+  if (p.purpose === "project") {
+    const configs = parse(p.configurations || "[]", []);
+    out.push(`${p.title}${place ? ` in ${place}` : ""}${p.builder_name ? ` by ${p.builder_name}` : ""}.`);
+    if (configs.length) out.push(`Unit types: ${configs.join(", ")}.`);
+    if (p.carpet_area) out.push(`Carpet area from ${p.carpet_area}${p.area_max ? ` to ${p.area_max}` : ""} ${unit}.`);
+    if (p.price > 0) out.push(`Prices start at ${inrText(p.price)}${p.price_max ? ` and go up to ${inrText(p.price_max)}` : ""}.`);
+    if (p.rera_number) out.push(`RERA number ${p.rera_number}.`);
+  } else {
+    out.push(`${autoTitle(p)}.`);
+    const area = p.category === "land" ? p.plot_area : p.carpet_area || p.super_area;
+    if (area) out.push(`${p.category === "land" ? "Plot" : p.carpet_area ? "Carpet" : "Super built-up"} area ${area} ${unit}.`);
+    if (p.bathrooms) out.push(`${p.bathrooms} bathroom${p.bathrooms > 1 ? "s" : ""}.`);
+    if (p.floor_no != null && p.category !== "land") out.push(p.floor_no === 0 ? "On the ground floor." : `On floor ${p.floor_no}${p.total_floors ? ` of ${p.total_floors}` : ""}.`);
+    const furn = { unfurnished: "Unfurnished", semi: "Semi-furnished", full: "Fully furnished" }[p.furnishing];
+    if (furn) out.push(`${furn}.`);
+    if (p.purpose === "rent") {
+      if (p.price > 0) out.push(`Monthly rent ${inrText(p.price)}${p.deposit ? ` with a security deposit of ${inrText(p.deposit)}` : ""}.`);
+      if (p.available_from) out.push(`Available from ${new Date(`${p.available_from}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}.`);
+      const who = { family: "families", bachelors: "bachelors", company: "company lease", any: "anyone" }[p.preferred_tenants];
+      if (who) out.push(`Preferred tenants: ${who}.`);
+    } else if (p.price > 0) {
+      out.push(`Expected price ${inrText(p.price)}${p.price_negotiable ? ", negotiable" : ""}.`);
+    }
+  }
+  const am = parse(p.amenities || "[]", []);
+  if (am.length) out.push(`Amenities: ${am.slice(0, 12).join(", ")}.`);
+  return out.join(" ");
+}
+
+// Before review: fills the description from the details if the lister left it short.
+export function fillAutoText(p) {
+  if ((p.description || "").trim().length >= 30) return p;
+  const description = autoDescription(p);
+  db.prepare("UPDATE properties SET description = ? WHERE id = ?").run(description, p.id);
+  return { ...p, description };
+}
+
 // What a listing still needs before it can be sent for review.
 export function missingForSubmit(p) {
   const miss = [];
@@ -140,7 +200,6 @@ export function missingForSubmit(p) {
     if (p.category === "land" && !(p.plot_area > 0 || p.area > 0)) miss.push("Plot area");
     if (p.category === "residential" && !(p.bhk >= 0 && p.bhk !== null)) miss.push("BHK");
   }
-  if (!p.description || p.description.length < 30) miss.push("A description of at least 30 characters");
   const imgs = db.prepare("SELECT COUNT(*) n FROM property_media WHERE property_id = ? AND kind = 'image'").get(p.id).n;
   if (imgs < 1) miss.push("At least one photo");
   return miss;
