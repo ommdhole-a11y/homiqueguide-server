@@ -82,7 +82,8 @@ function readBody(body, existing = {}) {
     excerpt: String(pick("excerpt")).trim().slice(0, 400),
     content: cleanHtml(pick("content")),
     coverUrl: String(pick("coverUrl")).trim(),
-    coverAlt: String(pick("coverAlt")).trim().slice(0, 200),
+    // Alt text falls back to the title so a cover image is never without one.
+    coverAlt: (String(pick("coverAlt")).trim() || (String(pick("coverUrl")).trim() ? String(pick("title")).trim() : "")).slice(0, 200),
     author: String(pick("author", "HomiqueGuide Editorial")).trim().slice(0, 80) || "HomiqueGuide Editorial",
     metaTitle: String(pick("metaTitle")).trim().slice(0, 120),
     metaDescription: String(pick("metaDescription")).trim().slice(0, 300),
