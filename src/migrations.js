@@ -1,3 +1,4 @@
+import { SEED_BLOG_POSTS } from "./seed/blogPosts.js";
 // Numbered schema migrations. Each runs once, inside a transaction, and is
 // recorded in schema_migrations. Never edit a migration that has shipped:
 // add a new one instead.
@@ -557,6 +558,41 @@ export const MIGRATIONS = [
         );
         CREATE INDEX IF NOT EXISTS idx_blog_comments_post ON blog_comments (post_key, created_at);
       `);
+    },
+  },
+  {
+    // Blog posts move from the site code into the database, managed in the admin.
+    // The starting articles are added once (see seed/blogPosts.js).
+    id: "008_blog_posts",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS blog_posts (
+          id TEXT PRIMARY KEY,
+          region TEXT NOT NULL,
+          category TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          title TEXT NOT NULL,
+          excerpt TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL DEFAULT '',
+          cover_url TEXT NOT NULL DEFAULT '',
+          cover_alt TEXT NOT NULL DEFAULT '',
+          author TEXT NOT NULL DEFAULT 'HomiqueGuide Editorial',
+          meta_title TEXT NOT NULL DEFAULT '',
+          meta_description TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'draft',
+          published_at TEXT NOT NULL,
+          faqs TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (region, slug)
+        );
+        CREATE INDEX IF NOT EXISTS idx_blog_posts_list ON blog_posts (region, status, published_at);
+      `);
+      const insert = db.prepare(`INSERT OR IGNORE INTO blog_posts (id, region, category, slug, title, excerpt, content,
+        meta_title, meta_description, status, published_at, faqs) VALUES (?, 'India', ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?)`);
+      for (const p of SEED_BLOG_POSTS) {
+        insert.run(`seed-${p.slug}`, p.category, p.slug, p.title, p.excerpt, p.content.trim(), p.metaTitle, p.metaDescription, p.date, JSON.stringify(p.faqs || []));
+      }
     },
   },
 ];

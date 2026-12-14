@@ -819,3 +819,40 @@ test("blog posts: daily view count, like toggle, comments need an account", asyn
   assert.equal((await reader.call("DELETE", `${url}/comments/${made.body.data.id}`)).status, 204);
   assert.equal((await anon.call("GET", url)).body.data.comments.length, 0);
 });
+
+test("blog posts: starting articles published; admin creates, edits, drafts and deletes", async () => {
+  const pub = client();
+  const list = await pub.call("GET", "/api/public/India/posts");
+  assert.equal(list.status, 200);
+  assert.ok(list.body.data.length >= 8, "starting articles are there");
+  assert.equal(list.body.data[0].content, undefined, "list has no full text");
+  const one = await pub.call("GET", "/api/public/India/posts/buying/first-time-home-buyer-checklist");
+  assert.ok(one.body.data.words > 1200);
+  assert.equal(one.body.data.faqs.length, 3);
+
+  assert.equal((await pub.call("POST", "/api/blog", { title: "x" })).status, 401, "admin only");
+  const bad = await admin("POST", "/api/blog", { title: "Hi", category: "nope", status: "published" });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.fields.category && bad.body.fields.title && bad.body.fields.excerpt);
+
+  const made = await admin("POST", "/api/blog", {
+    region: "India", category: "buying", title: "Test Guide To Plots", status: "draft",
+    content: '<p>Hello <script>alert(1)</script><a href="javascript:x" onclick="y">link</a></p>',
+    faqs: [{ q: "Q1?", a: "A1" }, { q: "", a: "dropped" }],
+  });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const p = made.body.data;
+  assert.equal(p.slug, "test-guide-to-plots");
+  assert.ok(!/script|onclick|javascript:/.test(p.content), p.content);
+  assert.equal(p.faqs.length, 1);
+  assert.equal((await pub.call("GET", "/api/public/India/posts/buying/test-guide-to-plots")).status, 404, "drafts are hidden");
+
+  const dup = await admin("POST", "/api/blog", { category: "buying", title: "Test Guide To Plots" });
+  assert.equal(dup.status, 409);
+
+  const up = await admin("PUT", `/api/blog/${p.id}`, { status: "published", excerpt: "Short summary.", content: `<p>${"word ".repeat(30)}</p>` });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  assert.equal((await pub.call("GET", "/api/public/India/posts/buying/test-guide-to-plots")).status, 200);
+  assert.equal((await admin("DELETE", `/api/blog/${p.id}`)).status, 204);
+  assert.equal((await pub.call("GET", "/api/public/India/posts/buying/test-guide-to-plots")).status, 404);
+});

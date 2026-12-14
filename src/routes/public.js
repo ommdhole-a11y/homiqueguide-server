@@ -11,6 +11,7 @@ import { loadAccount, requireAccount } from "../lib/accounts.js";
 import { createListingLead } from "../lib/leads.js";
 import { listingContact } from "../lib/listingContact.js";
 import { shareImage } from "../lib/shareImage.js";
+import { publicPostList, publicPost, BLOG_CATEGORIES } from "./blog.js";
 
 const router = Router();
 
@@ -219,6 +220,16 @@ router.post("/:region/properties/:slug/report", requireRegion, limitReport, load
     nanoid(), property.id, req.account?.id || null, reason, cleanString(req.body?.details, 1000)
   );
   res.status(201).json({ message: "Thanks. Our team will review this listing." });
+});
+
+// ---- Blog posts (published only) ----
+router.get("/:region/posts", requireRegion, (req, res) => {
+  res.json({ data: publicPostList(req.region), categories: BLOG_CATEGORIES });
+});
+router.get("/:region/posts/:category/:slug", requireRegion, (req, res) => {
+  const post = publicPost(req.region, req.params.category, req.params.slug);
+  if (!post) return res.status(404).json({ error: "Post not found." });
+  res.json({ data: post });
 });
 
 // ---- Blog engagement: views, likes, comments ----
