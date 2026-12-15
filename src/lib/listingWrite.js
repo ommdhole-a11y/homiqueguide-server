@@ -5,7 +5,7 @@
 import { nanoid } from "nanoid";
 import db from "../db.js";
 import { normalizeRegion } from "../middleware/auth.js";
-import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, TENANTS, slugify, autoTitle } from "./properties.js";
+import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, TENANTS, TRANSACTION_TYPES, OWNERSHIP, OTHER_ROOMS, slugify, autoTitle } from "./properties.js";
 import { keyFromUrl } from "./storage.js";
 import { str, text, num, oneOf } from "../routes/app/helpers.js";
 import { normalizePhone } from "./validate.js";
@@ -86,11 +86,18 @@ export function readFields(b, existing = {}) {
     whatsapp_phone: str(pick("whatsappPhone", existing.whatsapp_phone || ""), 20),
     available_from: str(pick("availableFrom", existing.available_from || ""), 10),
     preferred_tenants: oneOf(pick("preferredTenants", existing.preferred_tenants || ""), TENANTS, ""),
+    transaction_type: oneOf(pick("transactionType", existing.transaction_type || ""), TRANSACTION_TYPES, ""),
+    ownership: oneOf(pick("ownership", existing.ownership || ""), OWNERSHIP, ""),
+    covered_parking: num(pick("coveredParking", existing.covered_parking), { max: 50, int: true }),
+    open_parking: num(pick("openParking", existing.open_parking), { max: 50, int: true }),
     // Property listings are on the India site only.
     region: normalizeRegion(pick("region", existing.region)) || "India",
   };
   v.amenities = JSON.stringify(
     asList(pick("amenities", null), existing.amenities).map((a) => str(a, 60)).filter(Boolean).slice(0, AMENITY_MAX)
+  );
+  v.other_rooms = JSON.stringify(
+    [...new Set(asList(pick("otherRooms", null), existing.other_rooms).filter((r) => OTHER_ROOMS.includes(r)))]
   );
   v.configurations = JSON.stringify(
     [...new Set(asList(pick("configurations", null), existing.configurations).map((a) => str(a, 30)).filter(Boolean))].slice(0, 15)
@@ -99,11 +106,17 @@ export function readFields(b, existing = {}) {
   // Fields that only mean something for one listing type are cleared otherwise,
   // so a listing switched from "New project" to "Sell" shows no stale ranges.
   if (!isProject) {
-    Object.assign(v, { price_max: null, area_max: null, project_status: "", possession_date: "", total_units: null, total_towers: null, project_area: null, configurations: "[]" });
+    // A new flat still being built keeps its possession month.
+    const keepDate = purpose === "sale" && v.possession === "under_construction";
+    Object.assign(v, { price_max: null, area_max: null, project_status: "", ...(keepDate ? {} : { possession_date: "" }), total_units: null, total_towers: null, project_area: null, configurations: "[]" });
   } else {
-    Object.assign(v, { deposit: null, furnishing: "", floor_no: null, property_age: "", bhk: null, balconies: null, bathrooms: null });
+    Object.assign(v, { deposit: null, furnishing: "", floor_no: null, property_age: "", bhk: null, balconies: null, bathrooms: null, transaction_type: "", covered_parking: null, open_parking: null, other_rooms: "[]" });
   }
   if (purpose !== "rent") Object.assign(v, { deposit: null, available_from: "", preferred_tenants: "" });
+  // New booking / resale and ownership are sale questions.
+  if (purpose === "rent") Object.assign(v, { transaction_type: "", ownership: "" });
+  if (v.category === "land") Object.assign(v, { covered_parking: null, open_parking: null });
+  if (v.category !== "residential") v.other_rooms = "[]";
   // Possession (ready / under construction) is a buying question: rentals and
   // projects use "available from" and the project status instead.
   if (purpose !== "sale" || v.category === "land") v.possession = "";
@@ -145,7 +158,8 @@ const keyMap = {
   area_max: "areaMax", rera_number: "reraNumber", project_status: "projectStatus", possession_date: "possessionDate",
   total_units: "totalUnits", total_towers: "totalTowers", project_area: "projectArea", builder_name: "builderName",
   contact_name: "contactName", contact_phone: "contactPhone", whatsapp_phone: "whatsappPhone",
-  available_from: "availableFrom", preferred_tenants: "preferredTenants",
+  available_from: "availableFrom", preferred_tenants: "preferredTenants", transaction_type: "transactionType",
+  covered_parking: "coveredParking", open_parking: "openParking", other_rooms: "otherRooms",
 };
 export const fieldErrors = (errors) => Object.fromEntries(Object.entries(errors).map(([k, m]) => [keyMap[k] || k, m]));
 
@@ -159,7 +173,7 @@ const COLS = [
   "price_negotiable", "maintenance", "deposit", "possession", "property_age", "locality", "address", "pincode", "latitude",
   "longitude", "video_url", "price_max", "area_max", "rera_number", "project_status", "possession_date", "configurations",
   "total_units", "total_towers", "project_area", "builder_name", "contact_name", "contact_phone", "whatsapp_phone",
-  "available_from", "preferred_tenants",
+  "available_from", "preferred_tenants", "transaction_type", "ownership", "covered_parking", "open_parking", "other_rooms",
 ];
 
 export function makeSlug(v, id) {

@@ -56,6 +56,11 @@ export function mapProperty(row) {
     preferredTenants: row.preferred_tenants || "",
     possession: row.possession || "",
     propertyAge: row.property_age || "",
+    transactionType: row.transaction_type || "",
+    ownership: row.ownership || "",
+    coveredParking: row.covered_parking ?? null,
+    openParking: row.open_parking ?? null,
+    otherRooms: (() => { try { return JSON.parse(row.other_rooms || "[]"); } catch { return []; } })(),
     // New-project listings (purpose "project").
     priceMax: row.price_max ?? null,
     areaMax: row.area_max ?? null,

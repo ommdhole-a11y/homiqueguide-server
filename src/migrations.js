@@ -608,6 +608,18 @@ export const MIGRATIONS = [
       }
     },
   },
+  {
+    // Sale details Indian buyers ask first: new booking or resale, ownership,
+    // parking, and extra rooms.
+    id: "010_sale_details",
+    up(db) {
+      addColumn(db, "properties", "transaction_type", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "properties", "ownership", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "properties", "covered_parking", "INTEGER");
+      addColumn(db, "properties", "open_parking", "INTEGER");
+      addColumn(db, "properties", "other_rooms", "TEXT NOT NULL DEFAULT '[]'");
+    },
+  },
 ];
 
 export function runMigrations(db) {

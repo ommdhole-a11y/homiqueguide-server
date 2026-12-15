@@ -14,6 +14,9 @@ export const TYPES = {
 };
 export const FURNISHING = ["", "unfurnished", "semi", "full"];
 export const TENANTS = ["", "any", "family", "bachelors", "company"];
+export const TRANSACTION_TYPES = ["", "new", "resale"];
+export const OWNERSHIP = ["", "freehold", "leasehold", "cooperative", "poa"];
+export const OTHER_ROOMS = ["Pooja room", "Study room", "Servant room", "Store room"];
 export const FACING = ["", "north", "south", "east", "west", "north-east", "north-west", "south-east", "south-west"];
 
 const parse = (s, f) => {
@@ -76,6 +79,11 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     areaUnit: p.area_unit,
     possession: p.possession,
     propertyAge: p.property_age,
+    transactionType: p.transaction_type || "",
+    ownership: p.ownership || "",
+    coveredParking: p.covered_parking ?? null,
+    openParking: p.open_parking ?? null,
+    otherRooms: parse(p.other_rooms || "[]", []),
     reraNumber: p.rera_number || "",
     projectStatus: p.project_status || "",
     possessionDate: p.possession_date || "",
@@ -158,10 +166,17 @@ export function autoDescription(p) {
     out.push(`${autoTitle(p)}.`);
     const area = p.category === "land" ? p.plot_area : p.carpet_area || p.super_area;
     if (area) out.push(`${p.category === "land" ? "Plot" : p.carpet_area ? "Carpet" : "Super built-up"} area ${area} ${unit}.`);
+    if (p.purpose === "sale" && p.transaction_type) out.push(p.transaction_type === "new" ? "New property (first sale)." : "Resale property.");
     if (p.bathrooms) out.push(`${p.bathrooms} bathroom${p.bathrooms > 1 ? "s" : ""}.`);
     if (p.floor_no != null && p.category !== "land") out.push(p.floor_no === 0 ? "On the ground floor." : `On floor ${p.floor_no}${p.total_floors ? ` of ${p.total_floors}` : ""}.`);
     const furn = { unfurnished: "Unfurnished", semi: "Semi-furnished", full: "Fully furnished" }[p.furnishing];
     if (furn) out.push(`${furn}.`);
+    const park = [p.covered_parking ? `${p.covered_parking} covered` : "", p.open_parking ? `${p.open_parking} open` : ""].filter(Boolean).join(" and ");
+    if (park) out.push(`Parking: ${park}.`);
+    const rooms = parse(p.other_rooms || "[]", []);
+    if (rooms.length) out.push(`Also has: ${rooms.join(", ").toLowerCase()}.`);
+    const own = { freehold: "Freehold", leasehold: "Leasehold", cooperative: "Co-operative society", poa: "Power of attorney" }[p.ownership];
+    if (own && p.purpose === "sale") out.push(`Ownership: ${own.toLowerCase()}.`);
     if (p.purpose === "rent") {
       if (p.price > 0) out.push(`Monthly rent ${inrText(p.price)}${p.deposit ? ` with a security deposit of ${inrText(p.deposit)}` : ""}.`);
       if (p.available_from) out.push(`Available from ${new Date(`${p.available_from}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}.`);
