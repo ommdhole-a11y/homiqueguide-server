@@ -5,6 +5,7 @@ import { requireClientHeader, rateLimit } from "../../lib/security.js";
 import { loadAccount, requireAccount } from "../../lib/accounts.js";
 import org from "./org.js";
 import properties from "./properties.js";
+import voice from "./voice.js";
 import leads from "./leads.js";
 import notifications from "./notifications.js";
 import business from "./business.js";
@@ -25,6 +26,7 @@ router.use(
 );
 router.use("/uploads", uploads);
 router.use("/properties", properties);
+router.use("/voice", voice);
 router.use(org);
 router.use(leads);
 router.use(notifications);

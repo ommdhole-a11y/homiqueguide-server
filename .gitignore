@@ -3,3 +3,6 @@ data/
 .env
 *.db
 *.db-journal
+tts/.venv/
+tts/*.onnx
+tts/*.bin
