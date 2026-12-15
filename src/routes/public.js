@@ -12,6 +12,7 @@ import { createListingLead } from "../lib/leads.js";
 import { listingContact } from "../lib/listingContact.js";
 import { shareImage } from "../lib/shareImage.js";
 import { publicPostList, publicPost, BLOG_CATEGORIES } from "./blog.js";
+import { publicNewsList, publicNews, NEWS_CATEGORIES } from "./news.js";
 
 const router = Router();
 
@@ -230,6 +231,16 @@ router.get("/:region/posts/:category/:slug", requireRegion, (req, res) => {
   const post = publicPost(req.region, req.params.category, req.params.slug);
   if (!post) return res.status(404).json({ error: "Post not found." });
   res.json({ data: post });
+});
+
+// ---- News & Insights (published only) ----
+router.get("/:region/news", requireRegion, (req, res) => {
+  res.json({ data: publicNewsList(req.region), categories: NEWS_CATEGORIES });
+});
+router.get("/:region/news/:slug", requireRegion, (req, res) => {
+  const item = publicNews(req.region, req.params.slug);
+  if (!item) return res.status(404).json({ error: "Story not found." });
+  res.json({ data: item });
 });
 
 // ---- Blog engagement: views, likes, comments ----

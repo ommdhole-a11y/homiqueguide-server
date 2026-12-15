@@ -12,6 +12,7 @@ import publicRoutes from "./routes/public.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import bannerRoutes from "./routes/banners.js";
 import blogRoutes from "./routes/blog.js";
+import newsRoutes from "./routes/news.js";
 import uploadRoutes from "./routes/uploads.js";
 import appRoutes from "./routes/app/index.js";
 import adminRoutes from "./routes/admin.js";
@@ -63,6 +64,7 @@ export function createApp() {
   app.use("/api/public", publicRoutes);
   app.use("/api/banners", bannerRoutes);
   app.use("/api/blog", blogRoutes);
+  app.use("/api/news", newsRoutes);
   app.use("/api/uploads", uploadRoutes);
   app.use("/api/app", appRoutes);
   app.use("/api/admin/listings", adminListingRoutes);

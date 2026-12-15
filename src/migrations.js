@@ -1,4 +1,5 @@
 import { SEED_BLOG_POSTS } from "./seed/blogPosts.js";
+import { NEWS_SEED } from "./seed/newsSeed.js";
 import { BLOG_REWRITES_DEC_2026 } from "./seed/blogRewrites.js";
 // Numbered schema migrations. Each runs once, inside a transaction, and is
 // recorded in schema_migrations. Never edit a migration that has shipped:
@@ -618,6 +619,48 @@ export const MIGRATIONS = [
       addColumn(db, "properties", "covered_parking", "INTEGER");
       addColumn(db, "properties", "open_parking", "INTEGER");
       addColumn(db, "properties", "other_rooms", "TEXT NOT NULL DEFAULT '[]'");
+    },
+  },
+  {
+    // News & Insights: dated news stories, separate from the evergreen blog,
+    // with a named source, key points and a lead-story flag. Seeded with
+    // real, sourced stories for each region (December 2026).
+    id: "011_news_posts",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS news_posts (
+          id TEXT PRIMARY KEY,
+          region TEXT NOT NULL,
+          category TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          title TEXT NOT NULL,
+          excerpt TEXT NOT NULL DEFAULT '',
+          key_points TEXT NOT NULL DEFAULT '[]',
+          content TEXT NOT NULL DEFAULT '',
+          cover_url TEXT NOT NULL DEFAULT '',
+          cover_alt TEXT NOT NULL DEFAULT '',
+          author TEXT NOT NULL DEFAULT 'HomiqueGuide News Desk',
+          source_name TEXT NOT NULL DEFAULT '',
+          source_url TEXT NOT NULL DEFAULT '',
+          breaking INTEGER NOT NULL DEFAULT 0,
+          featured INTEGER NOT NULL DEFAULT 0,
+          meta_title TEXT NOT NULL DEFAULT '',
+          meta_description TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'draft',
+          published_at TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (region, slug)
+        );
+        CREATE INDEX IF NOT EXISTS idx_news_posts_list ON news_posts (region, status, published_at);
+      `);
+      const insert = db.prepare(`INSERT OR IGNORE INTO news_posts (id, region, category, slug, title, excerpt, key_points,
+        content, author, source_name, source_url, breaking, featured, status, published_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'HomiqueGuide News Desk', ?, ?, ?, ?, 'published', ?, ?)`);
+      for (const n of NEWS_SEED) {
+        insert.run(`seed-news-${n.slug}`, n.region, n.category, n.slug, n.title, n.excerpt, JSON.stringify(n.keyPoints || []),
+          n.content.trim(), n.sourceName, n.sourceUrl, n.breaking || 0, n.featured || 0, n.date, n.date);
+      }
     },
   },
 ];

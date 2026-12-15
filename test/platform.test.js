@@ -856,3 +856,40 @@ test("blog posts: starting articles published; admin creates, edits, drafts and 
   assert.equal((await admin("DELETE", `/api/blog/${p.id}`)).status, 204);
   assert.equal((await pub.call("GET", "/api/public/India/posts/buying/test-guide-to-plots")).status, 404);
 });
+
+test("news: separate from the blog, seeded per region, sourced, one lead story", async () => {
+  const pub = client();
+  for (const region of ["India", "UK", "US"]) {
+    const list = await pub.call("GET", `/api/public/${region}/news`);
+    assert.equal(list.status, 200);
+    assert.ok(list.body.data.length >= 4, `${region} has starting stories`);
+    assert.ok(list.body.data.every((n) => n.sourceName && /^https:\/\//.test(n.sourceUrl)), "every story names its source");
+    assert.equal(list.body.data.filter((n) => n.featured).length, 1, "one lead story");
+    assert.ok(list.body.categories.some((c) => c.slug === "rates"));
+  }
+  const india = (await pub.call("GET", "/api/public/India/news")).body.data;
+  assert.ok(!india.some((n) => n.slug === "first-time-home-buyer-checklist"), "blog posts are not news");
+  const one = await pub.call("GET", "/api/public/India/news/rbi-hikes-repo-rate-to-6-percent-december-2026");
+  assert.equal(one.status, 200);
+  assert.ok(one.body.data.keyPoints.length >= 3 && one.body.data.content.includes("<h2>"));
+
+  assert.equal((await pub.call("POST", "/api/news", { title: "x" })).status, 401, "admin only");
+  const bad = await admin("POST", "/api/news", { title: "Hi", category: "nope", status: "published", sourceUrl: "ftp://x" });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.fields.category && bad.body.fields.title && bad.body.fields.sourceUrl && bad.body.fields.sourceName);
+
+  const made = await admin("POST", "/api/news", {
+    region: "UK", category: "market", title: "Test Story About Prices", featured: true, status: "published",
+    excerpt: "One line.", content: `<p>${"word ".repeat(30)}<script>x</script></p>`, keyPoints: ["A", "", "B"],
+    sourceName: "Test source", sourceUrl: "https://example.com/report",
+  });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.deepEqual(made.body.data.keyPoints, ["A", "B"]);
+  assert.ok(!/script/.test(made.body.data.content));
+  const uk = (await pub.call("GET", "/api/public/UK/news")).body.data;
+  assert.equal(uk.filter((n) => n.featured).length, 1);
+  assert.equal(uk.find((n) => n.featured).slug, "test-story-about-prices", "new lead replaces the old one");
+  assert.equal((await admin("PUT", `/api/news/${made.body.data.id}`, { status: "draft" })).status, 200);
+  assert.equal((await pub.call("GET", "/api/public/UK/news/test-story-about-prices")).status, 404, "drafts are hidden");
+  assert.equal((await admin("DELETE", `/api/news/${made.body.data.id}`)).status, 204);
+});
