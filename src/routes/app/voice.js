@@ -7,6 +7,7 @@ import path from "path";
 import crypto from "crypto";
 import { dataDir } from "../../db.js";
 import { rateLimit } from "../../lib/security.js";
+import db from "../../db.js";
 
 const router = Router();
 const TTS_URL = (process.env.TTS_URL || "http://127.0.0.1:4110").replace(/\/$/, "");
@@ -44,6 +45,58 @@ router.post("/tts", perAccount, async (req, res) => {
     // The page falls back to the browser's own voice.
     res.status(503).json({ error: "Voice is not available right now." });
   }
+});
+
+// What similar live listings ask, so the assistant can share real numbers.
+// Only from approved, active listings; nothing is said with fewer than 3.
+const MIN_SAMPLES = 3;
+const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.max(0, Math.round((arr.length - 1) * p)))];
+
+router.get("/price-insight", (req, res) => {
+  const q = req.query;
+  const purpose = q.purpose === "rent" ? "rent" : "sale";
+  const category = ["residential", "commercial", "land"].includes(q.category) ? q.category : "residential";
+  const city = String(q.city || "").trim().slice(0, 80);
+  const locality = String(q.locality || "").trim().slice(0, 80);
+  const bhk = Number(q.bhk) > 0 ? Math.round(Number(q.bhk)) : null;
+  if (!city) return res.json({ data: null });
+
+  const rows = (where, args) =>
+    db.prepare(
+      `SELECT price, carpet_area, super_area, plot_area, area_unit FROM properties
+       WHERE moderation_status = 'approved' AND status = 'Active' AND paused = 0
+         AND purpose = ? AND category = ? AND price > 0 AND city = ? COLLATE NOCASE ${where}`
+    ).all(purpose, category, city, ...args);
+
+  const tries = [];
+  if (locality) tries.push(["locality", "AND locality = ? COLLATE NOCASE" + (bhk ? " AND bhk = ?" : ""), bhk ? [locality, bhk] : [locality]]);
+  tries.push(["city", bhk ? "AND bhk = ?" : "", bhk ? [bhk] : []]);
+
+  for (const [scope, where, args] of tries) {
+    const list = rows(where, args);
+    if (list.length < MIN_SAMPLES) continue;
+    const prices = list.map((r) => r.price).sort((a, b) => a - b);
+    // price per sq ft, from listings measured in sq ft
+    const per = list
+      .map((r) => {
+        const a = category === "land" ? r.plot_area : r.carpet_area || r.super_area;
+        return a > 0 && (r.area_unit || "sqft") === "sqft" ? r.price / a : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => a - b);
+    return res.json({
+      data: {
+        scope,
+        place: scope === "locality" ? locality : city,
+        count: list.length,
+        low: pct(prices, 0.25),
+        high: pct(prices, 0.75),
+        median: pct(prices, 0.5),
+        perSqft: per.length >= MIN_SAMPLES ? Math.round(pct(per, 0.5)) : null,
+      },
+    });
+  }
+  res.json({ data: null });
 });
 
 export default router;
