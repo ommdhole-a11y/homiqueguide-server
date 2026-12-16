@@ -30,6 +30,14 @@ function mapLeadRow(l) {
     stageLabel: STAGE_LABEL[l.stage] || l.stage,
     propertyId: l.property_id,
     propertyTitle: l.property_title || "",
+    propertySlug: l.property_slug || "",
+    propertyCover: l.property_cover || "",
+    propertyPrice: l.property_price ?? null,
+    propertyPurpose: l.property_purpose || "",
+    propertyPlace: [l.property_locality, l.property_city].filter(Boolean).join(", "),
+    propertyLive: l.property_status === "Active",
+    nextDueAt: l.next_due || null,
+    openFollowUps: l.open_followups || 0,
     projectId: l.project_id,
     projectName: l.project_name || "",
     organizationId: l.organization_id,
@@ -42,7 +50,13 @@ function mapLeadRow(l) {
   };
 }
 
-const LIST_SELECT = `SELECT l.*, p.title AS property_title, pr.name AS project_name, u.name AS assigned_name
+const LIST_SELECT = `SELECT l.*, p.title AS property_title, p.slug AS property_slug, p.price AS property_price,
+    p.purpose AS property_purpose, p.city AS property_city, p.locality AS property_locality, p.status AS property_status,
+    COALESCE(NULLIF(p.cover_url, ''), (SELECT m.url FROM property_media m WHERE m.property_id = p.id AND m.kind = 'image'
+      ORDER BY m.sort_order, m.created_at LIMIT 1), '') AS property_cover,
+    (SELECT MIN(f.due_at) FROM follow_ups f WHERE f.lead_id = l.id AND f.done_at IS NULL) AS next_due,
+    (SELECT COUNT(*) FROM follow_ups f WHERE f.lead_id = l.id AND f.done_at IS NULL) AS open_followups,
+    pr.name AS project_name, u.name AS assigned_name
   FROM leads l LEFT JOIN properties p ON p.id = l.property_id LEFT JOIN projects pr ON pr.id = l.project_id
   LEFT JOIN users u ON u.id = l.assigned_to`;
 
@@ -321,6 +335,8 @@ function mapFollowUp(f) {
     leadId: f.lead_id,
     leadName: f.lead_name,
     leadPhone: f.lead_phone,
+    propertyTitle: f.property_title || "",
+    propertyCover: f.property_cover || "",
     dueAt: f.due_at,
     note: f.note,
     done: Boolean(f.done_at),
@@ -362,7 +378,10 @@ router.get("/follow-ups", (req, res) => {
   }[bucket];
   const rows = db
     .prepare(
-      `SELECT f.*, l.name AS lead_name, l.phone AS lead_phone FROM follow_ups f JOIN leads l ON l.id = f.lead_id
+      `SELECT f.*, l.name AS lead_name, l.phone AS lead_phone, p.title AS property_title,
+         COALESCE(NULLIF(p.cover_url, ''), (SELECT m.url FROM property_media m WHERE m.property_id = p.id AND m.kind = 'image'
+           ORDER BY m.sort_order, m.created_at LIMIT 1), '') AS property_cover
+       FROM follow_ups f JOIN leads l ON l.id = f.lead_id LEFT JOIN properties p ON p.id = l.property_id
        WHERE ${LEAD_SCOPE} AND (f.assigned_to = @me OR f.assigned_to IS NULL OR l.owner_user_id = @me
          OR l.organization_id IN (SELECT organization_id FROM organization_members WHERE user_id = @me AND status='active' AND role IN ('owner','admin','manager')))
          AND ${cond}

@@ -663,6 +663,31 @@ export const MIGRATIONS = [
       }
     },
   },
+  {
+    // Listing engagement counts for owners and admins: shares, WhatsApp and
+    // call clicks, one per visitor per listing per day (hashed, no cookies).
+    // Earlier WhatsApp and call clicks are counted from the leads they made.
+    id: "012_property_engagement",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS property_events (
+          property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          day TEXT NOT NULL,
+          visitor_hash TEXT NOT NULL,
+          PRIMARY KEY (property_id, kind, day, visitor_hash)
+        );
+      `);
+      addColumn(db, "properties", "shares", "INTEGER NOT NULL DEFAULT 0");
+      addColumn(db, "properties", "whatsapp_clicks", "INTEGER NOT NULL DEFAULT 0");
+      addColumn(db, "properties", "call_clicks", "INTEGER NOT NULL DEFAULT 0");
+      db.exec(`
+        UPDATE properties SET
+          whatsapp_clicks = (SELECT COUNT(*) FROM leads l WHERE l.property_id = properties.id AND l.source = 'whatsapp_click'),
+          call_clicks = (SELECT COUNT(*) FROM leads l WHERE l.property_id = properties.id AND l.source = 'call_click');
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db) {

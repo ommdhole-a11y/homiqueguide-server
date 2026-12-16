@@ -123,6 +123,17 @@ function liveListing(region, slug) {
     .get(region, slug);
 }
 
+// One count per visitor per listing per day for share / WhatsApp / call clicks.
+const EVENT_COLUMN = { share: "shares", whatsapp: "whatsapp_clicks", call: "call_clicks" };
+function countEvent(req, property, kind) {
+  const col = EVENT_COLUMN[kind];
+  if (!col) return;
+  const day = new Date().toISOString().slice(0, 10);
+  const visitor = crypto.createHash("sha256").update(`${clientIp(req)}|${userAgent(req)}|${day}`).digest("hex").slice(0, 32);
+  const r = db.prepare("INSERT OR IGNORE INTO property_events (property_id, kind, day, visitor_hash) VALUES (?, ?, ?, ?)").run(property.id, kind, day, visitor);
+  if (r.changes) db.prepare(`UPDATE properties SET ${col} = ${col} + 1 WHERE id = ?`).run(property.id);
+}
+
 // Enquiry / site-visit request from a property page. The lead goes to the
 // listing's owner or company; the visitor's phone is never shown publicly.
 router.post("/:region/properties/:slug/enquiry", requireRegion, limitEnquiry, loadAccount, (req, res) => {
@@ -187,6 +198,7 @@ router.post("/:region/properties/:slug/contact", requireRegion, limitContact, lo
     region: req.region,
     interest: property.purpose === "rent" ? "renting" : "buying",
   });
+  countEvent(req, property, channel);
   audit(req, "lead.contact", { actorId: req.account?.id || null, entity: "lead", entityId: lead.id, meta: { property: property.id, channel, duplicate } });
   res.json({ data: contact });
 });
@@ -208,6 +220,13 @@ router.post("/:region/properties/:slug/view", requireRegion, limitView, (req, re
   const visitor = crypto.createHash("sha256").update(`${clientIp(req)}|${userAgent(req)}|${day}`).digest("hex").slice(0, 32);
   const r = db.prepare("INSERT OR IGNORE INTO property_views (property_id, day, visitor_hash) VALUES (?, ?, ?)").run(property.id, day, visitor);
   if (r.changes) db.prepare("UPDATE properties SET views = views + 1 WHERE id = ?").run(property.id);
+  res.status(204).end();
+});
+
+// Share button on a property page (native share, WhatsApp, copy link...).
+router.post("/:region/properties/:slug/share", requireRegion, limitView, (req, res) => {
+  const property = liveListing(req.region, req.params.slug);
+  if (property) countEvent(req, property, "share");
   res.status(204).end();
 });
 

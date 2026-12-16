@@ -33,6 +33,20 @@ export function mediaOf(propertyId) {
     .all(propertyId);
 }
 
+// Engagement counts shown to the lister and admins: unique daily views,
+// saves (likes), shares, WhatsApp and call clicks, and leads received.
+export function statsOf(p) {
+  const one = (sql) => db.prepare(sql).get(p.id)?.n || 0;
+  return {
+    views: p.views || 0,
+    saves: one("SELECT COUNT(*) n FROM saved_properties WHERE property_id = ?"),
+    shares: p.shares || 0,
+    whatsapp: p.whatsapp_clicks || 0,
+    calls: p.call_clicks || 0,
+    leads: one("SELECT COUNT(*) n FROM leads WHERE property_id = ? AND deleted_at IS NULL"),
+  };
+}
+
 // Public status a visitor sees.
 export function liveState(p) {
   if (p.deleted_at) return "deleted";
@@ -118,6 +132,7 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     moderationNote: owner ? p.moderation_note : "",
     paused: Boolean(p.paused),
     views: p.views,
+    ...(owner ? { stats: statsOf(p) } : {}),
     organizationId: p.organization_id,
     submittedAt: p.submitted_at,
     approvedAt: p.approved_at,
