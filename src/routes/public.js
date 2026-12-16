@@ -177,6 +177,29 @@ router.post("/:region/properties/:slug/contact", requireRegion, limitContact, lo
   if (!property) return res.status(404).json({ error: "This listing is no longer available." });
   const b = req.body || {};
   const channel = b.channel === "whatsapp" ? "whatsapp" : "call";
+  // WhatsApp opens straight away: the lister sees the buyer's number in the
+  // chat itself. Only the click is counted, plus a lead if the buyer is
+  // signed in with a mobile on file.
+  if (channel === "whatsapp" && !b.name && !b.phone) {
+    const contact = listingContact(property);
+    if (!contact.phone) return res.status(409).json({ error: "The lister has not added a phone number. Send an enquiry instead." });
+    const accPhone = normalizePhone(req.account?.phone);
+    if (req.account && accPhone && (req.account.name || "").length >= 2) {
+      createListingLead({
+        property,
+        name: req.account.name,
+        email: req.account.email || "",
+        phone: accPhone,
+        message: "Opened WhatsApp chat from the property page.",
+        source: "whatsapp_click",
+        buyerUserId: req.account.id,
+        region: req.region,
+        interest: property.purpose === "rent" ? "renting" : "buying",
+      });
+    }
+    countEvent(req, property, "whatsapp");
+    return res.json({ data: contact });
+  }
   const name = cleanString(b.name, 80) || req.account?.name || "";
   const phone = normalizePhone(b.phone) || (b.phone ? null : normalizePhone(req.account?.phone)) || null;
   const errors = {};
