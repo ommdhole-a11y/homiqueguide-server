@@ -148,6 +148,23 @@ router.put("/:id", requireAuth, (req, res) => {
   res.json({ data: mapNews(db.prepare("SELECT * FROM news_posts WHERE id = ?").get(row.id)) });
 });
 
+// Copy a story to another site (India, UK or US) as a draft, so the editor
+// there can adapt it before publishing. The copy never takes the lead slot.
+router.post("/:id/copy", requireAuth, (req, res) => {
+  const row = db.prepare("SELECT * FROM news_posts WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Story not found." });
+  const region = normalizeRegion(req.body?.region);
+  if (!region) return res.status(400).json({ error: "Choose India, UK or US.", fields: { region: "Choose a region." } });
+  const src = mapNews(row);
+  let slug = src.slug;
+  for (let n = 2; slugTaken(region, slug); n++) slug = `${src.slug}-${n}`;
+  const id = nanoid();
+  const { data, error, fields } = readBody({ ...src, region, slug, status: "draft", featured: false, breaking: false });
+  if (error) return res.status(400).json({ error, fields });
+  saveNews(id, data);
+  res.status(201).json({ data: mapNews(db.prepare("SELECT * FROM news_posts WHERE id = ?").get(id)) });
+});
+
 router.delete("/:id", requireAuth, (req, res) => {
   const r = db.prepare("DELETE FROM news_posts WHERE id = ?").run(req.params.id);
   if (!r.changes) return res.status(404).json({ error: "Story not found." });

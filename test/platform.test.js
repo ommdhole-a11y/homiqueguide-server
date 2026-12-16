@@ -889,6 +889,13 @@ test("news: separate from the blog, seeded per region, sourced, one lead story",
   const uk = (await pub.call("GET", "/api/public/UK/news")).body.data;
   assert.equal(uk.filter((n) => n.featured).length, 1);
   assert.equal(uk.find((n) => n.featured).slug, "test-story-about-prices", "new lead replaces the old one");
+  const copy = await admin("POST", `/api/news/${made.body.data.id}/copy`, { region: "US" });
+  assert.equal(copy.status, 201);
+  assert.equal(copy.body.data.region, "US");
+  assert.equal(copy.body.data.status, "draft", "copies start as drafts");
+  assert.equal(copy.body.data.featured, false);
+  assert.equal((await admin("POST", `/api/news/${made.body.data.id}/copy`, { region: "Mars" })).status, 400);
+  assert.equal((await admin("DELETE", `/api/news/${copy.body.data.id}`)).status, 204);
   assert.equal((await admin("PUT", `/api/news/${made.body.data.id}`, { status: "draft" })).status, 200);
   assert.equal((await pub.call("GET", "/api/public/UK/news/test-story-about-prices")).status, 404, "drafts are hidden");
   assert.equal((await admin("DELETE", `/api/news/${made.body.data.id}`)).status, 204);
