@@ -686,9 +686,14 @@ test("call / WhatsApp hands out the lister's number only after the buyer's detai
   assert.equal(pub.body.data.canCall, true);
 
   const url = `/api/public/india/properties/${p.slug}/contact`;
+  // Call still asks for the buyer's details first.
+  const anonCall = await client().call("POST", url, { channel: "call" });
+  assert.equal(anonCall.status, 400);
+  assert.ok(anonCall.body.fields.phone && anonCall.body.fields.consent);
+  // WhatsApp opens straight away: the number comes back, the click is counted, no lead without details.
   const anon = await client().call("POST", url, { channel: "whatsapp" });
-  assert.equal(anon.status, 400);
-  assert.ok(anon.body.fields.phone && anon.body.fields.consent);
+  assert.equal(anon.status, 200, JSON.stringify(anon.body));
+  assert.equal(anon.body.data.whatsapp, "+919876500022");
 
   const ok = await client().call("POST", url, { channel: "whatsapp", name: "Ravi Buyer", phone: "9811100099", consent: true });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -889,13 +894,8 @@ test("news: separate from the blog, seeded per region, sourced, one lead story",
   const uk = (await pub.call("GET", "/api/public/UK/news")).body.data;
   assert.equal(uk.filter((n) => n.featured).length, 1);
   assert.equal(uk.find((n) => n.featured).slug, "test-story-about-prices", "new lead replaces the old one");
-  const copy = await admin("POST", `/api/news/${made.body.data.id}/copy`, { region: "US" });
-  assert.equal(copy.status, 201);
-  assert.equal(copy.body.data.region, "US");
-  assert.equal(copy.body.data.status, "draft", "copies start as drafts");
-  assert.equal(copy.body.data.featured, false);
-  assert.equal((await admin("POST", `/api/news/${made.body.data.id}/copy`, { region: "Mars" })).status, 400);
-  assert.equal((await admin("DELETE", `/api/news/${copy.body.data.id}`)).status, 204);
+  // Copying a story to another site was removed.
+  assert.equal((await admin("POST", `/api/news/${made.body.data.id}/copy`, { region: "US" })).status, 404);
   assert.equal((await admin("PUT", `/api/news/${made.body.data.id}`, { status: "draft" })).status, 200);
   assert.equal((await pub.call("GET", "/api/public/UK/news/test-story-about-prices")).status, 404, "drafts are hidden");
   assert.equal((await admin("DELETE", `/api/news/${made.body.data.id}`)).status, 204);

@@ -45,11 +45,23 @@ export async function optimizeUploads() {
     "SELECT cover_url AS u FROM projects",
     "SELECT document_url AS u FROM verification_requests",
     "SELECT avatar_url AS u FROM user_profiles",
+    "SELECT cover_url AS u FROM blog_posts",
+    "SELECT cover_url AS u FROM news_posts",
   ];
   const urls = [];
   for (const sql of SOURCES) {
     try {
       for (const r of db.prepare(sql).all()) urls.push(r.u);
+    } catch {
+      // table not created yet
+    }
+  }
+  // Pictures placed inside article text count as used too.
+  for (const table of ["blog_posts", "news_posts"]) {
+    try {
+      for (const r of db.prepare(`SELECT content FROM ${table}`).all()) {
+        for (const m of String(r.content || "").matchAll(/(?:\/uploads\/|https:\/\/[^\s"')]+\/)(?:properties|banners|blog)\/[^\s"')]+?\.webp/g)) urls.push(m[0]);
+      }
     } catch {
       // table not created yet
     }

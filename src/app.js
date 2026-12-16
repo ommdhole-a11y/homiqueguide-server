@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
-import { uploadsDir } from "./db.js";
+import db, { uploadsDir } from "./db.js";
+import { storageDriver, mediaBaseUrl } from "./lib/storage.js";
 import authRoutes from "./routes/auth.js";
 import accountRoutes from "./routes/account.js";
 import propertyRoutes from "./routes/properties.js";
@@ -83,6 +84,21 @@ export function createApp() {
       },
     })
   );
+  // Images moved to cloud storage: old /uploads links keep working by
+  // redirecting to the new address once the local copy is gone.
+  app.get("/uploads/*", (req, res, next) => {
+    if (storageDriver() === "local") return next();
+    const rest = req.path.slice("/uploads/".length);
+    if (/^(properties|banners|blog)\/([a-z0-9-]+\/){1,3}[A-Za-z0-9_-]+\.webp$/.test(rest)) {
+      return res.redirect(301, `${mediaBaseUrl()}/${rest}`);
+    }
+    const flat = /^([A-Za-z0-9_-]+?)(-640|-1080)?\.webp$/.exec(rest);
+    if (flat) {
+      const row = db.prepare("SELECT key FROM media_files WHERE key LIKE ? ESCAPE '\\' LIMIT 1").get(`%/legacy/${flat[1].replace(/[\\%_]/g, "\\$&")}.webp`);
+      if (row) return res.redirect(301, `${mediaBaseUrl()}/${row.key.replace(/\.webp$/, `${flat[2] || ""}.webp`)}`);
+    }
+    next();
+  });
 
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
