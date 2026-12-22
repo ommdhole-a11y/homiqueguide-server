@@ -15,6 +15,10 @@ export const NOTIFICATION_KINDS = {
   booking: "Bookings",
   partner: "Channel partner updates",
   verification: "Verification result",
+  message: "New chat message",
+  alert: "Saved search alerts",
+  package: "Packages",
+  weekly_report: "Weekly listing report",
 };
 
 const insert = db.prepare("INSERT INTO notifications (user_id, kind, title, body, link) VALUES (?, ?, ?, ?, ?)");

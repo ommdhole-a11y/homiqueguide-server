@@ -93,6 +93,10 @@ export function mapProperty(row) {
     listerName: publicListerName(row),
     canCall: Boolean(listingContact(row).phone),
     moderationStatus: row.moderation_status || "approved",
+    trustScore: row.trust_score || 0,
+    priceLabel: row.price_label || "",
+    featured: Boolean(row.featured_until && row.featured_until > new Date().toISOString()),
+    reraVerified: row.rera_check === "verified",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

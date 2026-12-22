@@ -10,6 +10,7 @@ import { audit } from "../../lib/security.js";
 import { PROPERTY_SCOPE, findPropertyFor, canEditProperty, orgRole, memberships } from "../../lib/access.js";
 import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, mapListing, missingForSubmit, fillAutoText } from "../../lib/properties.js";
 import { fail, notFound, page } from "./helpers.js";
+import { textProblems, reviewSubmitted } from "../../lib/moderation.js";
 
 const router = Router();
 // ---------------------------------------------------------------- list / read
@@ -124,13 +125,15 @@ router.post("/:id/submit", loadEditable, (req, res) => {
   if (!["draft", "changes_requested", "rejected"].includes(p.moderation_status)) {
     return fail(res, 409, p.moderation_status === "pending" ? "Already under review." : "This listing is already approved.");
   }
-  const missing = missingForSubmit(fillAutoText(p));
+  const full = fillAutoText(p);
+  const missing = [...missingForSubmit(full), ...textProblems(full)];
   if (missing.length) return fail(res, 400, "Some details are missing.", { missing });
   db.prepare(
     "UPDATE properties SET moderation_status = 'pending', submitted_at = datetime('now'), moderation_note = '', status = 'Draft', updated_at = datetime('now') WHERE id = ?"
   ).run(p.id);
   db.prepare("INSERT INTO moderation_events (property_id, actor_id, action) VALUES (?, ?, 'submitted')").run(p.id, req.account.id);
   audit(req, "property.submitted", { entity: "property", entityId: p.id });
+  reviewSubmitted(p.id, req).catch((e) => console.error("Listing check failed:", e.message));
   res.json({ data: mapListing(db.prepare("SELECT * FROM properties WHERE id = ?").get(p.id), { owner: true }) });
 });
 
@@ -156,7 +159,7 @@ router.post("/:id/duplicate", loadEditable, (req, res) => {
   const slug = `${p.slug.replace(/-[a-z0-9_-]{6}$/i, "")}-${id.slice(0, 6).toLowerCase()}`;
   db.transaction(() => {
     const cols = db.prepare("PRAGMA table_info(properties)").all().map((c) => c.name);
-    const copy = cols.filter((c) => !["id", "slug", "title", "status", "moderation_status", "moderation_note", "submitted_at", "approved_at", "paused", "views", "created_at", "updated_at", "deleted_at", "created_by"].includes(c));
+    const copy = cols.filter((c) => !["id", "slug", "title", "status", "moderation_status", "moderation_note", "submitted_at", "approved_at", "paused", "views", "created_at", "updated_at", "deleted_at", "created_by", "trust_score", "price_label", "price_diff_pct", "featured_until", "review_flags", "rera_check", "rera_checked_at", "rera_completion", "embedding", "embedding_key"].includes(c));
     db.prepare(
       `INSERT INTO properties (id, slug, title, status, moderation_status, created_by, ${copy.join(", ")})
        SELECT ?, ?, ?, 'Draft', 'draft', ?, ${copy.join(", ")} FROM properties WHERE id = ?`

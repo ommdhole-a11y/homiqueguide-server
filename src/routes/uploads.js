@@ -8,6 +8,7 @@ import db, { uploadsDir } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { PUBLIC_SCOPES, putFile, removeFiles, urlFor, keyFromUrl } from "../lib/storage.js";
 import { listingImageName, seoSlug } from "../lib/seo.js";
+import { dHash } from "../lib/trust/phash.js";
 
 const router = Router();
 
@@ -74,8 +75,9 @@ export async function saveAsWebp(input, { scope = "properties", id = nanoid(16),
     removeFiles(written).catch(() => {});
     throw e;
   }
-  db.prepare("INSERT OR IGNORE INTO media_files (key, scope, bytes, created_by) VALUES (?, ?, ?, ?)").run(
-    key, scope, files.reduce((n, [, d]) => n + d.length, 0), by
+  const phash = scope === "properties" ? await dHash(main.data).catch(() => null) : null;
+  db.prepare("INSERT OR IGNORE INTO media_files (key, scope, bytes, created_by, phash) VALUES (?, ?, ?, ?, ?)").run(
+    key, scope, files.reduce((n, [, d]) => n + d.length, 0), by, phash
   );
   return { url: urlFor(key), width: main.info.width, height: main.info.height, size: main.data.length };
 }

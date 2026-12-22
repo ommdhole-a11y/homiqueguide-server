@@ -44,13 +44,13 @@ function layout(title, bodyHtml) {
   </td></tr></table></body></html>`;
 }
 
-export async function sendEmail({ to, subject, text, html }) {
+export async function sendEmail({ to, subject, text, html, attachments }) {
   if (emailIsDevMode()) {
     console.log(`[dev email] To: ${to} | ${subject}\n${text}`);
     return;
   }
   if (!emailConfigured()) throw new Error("Email is not configured.");
-  await getTransport().sendMail({ from: process.env.MAIL_FROM, to, subject, text, html });
+  await getTransport().sendMail({ from: process.env.MAIL_FROM, to, subject, text, html, attachments });
 }
 
 export function sendPasswordResetEmail(to, name, link) {

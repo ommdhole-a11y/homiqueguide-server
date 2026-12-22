@@ -1,0 +1,498 @@
+// Search, trust, chat, visits, alerts, WhatsApp, packages and AI fallbacks.
+// Each test follows a "done when" line of the free tools plan.
+
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-smart-"));
+process.env.DATA_DIR = dataDir;
+process.env.JWT_SECRET = "test-secret-that-is-long-enough-for-checks-123456";
+process.env.SMS_PROVIDER = "console";
+process.env.NODE_ENV = "test";
+for (const k of ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CF_ACCOUNT_ID", "OLLAMA_URL"]) delete process.env[k];
+Object.assign(process.env, { WA_PHONE_ID: "1", WA_TOKEN: "t", WA_APP_SECRET: "app-secret", WA_VERIFY_TOKEN: "verify-me", WA_NUMBER: "919000000000" });
+
+const { default: db } = await import("../src/db.js");
+const { createApp } = await import("../src/app.js");
+const { resetRateLimits } = await import("../src/lib/security.js");
+const bcrypt = (await import("bcryptjs")).default;
+const jwt = (await import("jsonwebtoken")).default;
+const sharp = (await import("sharp")).default;
+
+let server;
+let base;
+let adminToken;
+const realLog = console.log;
+
+before(async () => {
+  console.log = () => {};
+  db.prepare("INSERT INTO users (id, name, email, password_hash, role) VALUES ('admin1', 'Admin', 'admin@test.dev', ?, 'admin')").run(
+    bcrypt.hashSync("AdminPass1", 4)
+  );
+  adminToken = jwt.sign({ sub: "admin1" }, process.env.JWT_SECRET);
+  server = createApp().listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  console.log = realLog;
+  server.close();
+  db.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+beforeEach(() => resetRateLimits());
+
+function client() {
+  let cookie = "";
+  const self = {
+    async call(method, url, body, headers = {}) {
+      const res = await fetch(base + url, {
+        method,
+        redirect: "manual",
+        headers: { "Content-Type": "application/json", "X-HQ-Client": "1", ...(cookie ? { Cookie: cookie } : {}), ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      for (const c of res.headers.getSetCookie?.() || []) {
+        const [pair] = c.split(";");
+        if (pair.startsWith("hq_session=")) cookie = pair === "hq_session=" ? "" : pair;
+      }
+      let json = null;
+      try {
+        json = await res.json();
+      } catch {
+        /* empty */
+      }
+      return { status: res.status, body: json };
+    },
+    async upload(buf, name = "photo.png", query = "") {
+      const fd = new FormData();
+      fd.append("file", new Blob([buf]), name);
+      const res = await fetch(`${base}/api/app/uploads${query}`, { method: "POST", headers: { "X-HQ-Client": "1", Cookie: cookie }, body: fd });
+      return { status: res.status, body: await res.json() };
+    },
+  };
+  return self;
+}
+
+const admin = (method, url, body) => client().call(method, url, body, { Authorization: `Bearer ${adminToken}` });
+
+let seq = 7000000000;
+async function signup(type, extra = {}) {
+  const c = client();
+  const phone = String(++seq);
+  const sent = await c.call("POST", "/api/account/otp/send", { phone, purpose: "signup" });
+  const ok = await c.call("POST", "/api/account/otp/verify-signup", { phone, code: sent.body.devCode });
+  const email = `${type}${phone}@test.dev`;
+  // Some tests sign up many accounts from one IP; each signup now sends two codes.
+  resetRateLimits();
+  const mail = await c.call("POST", "/api/account/otp/email/send", { email, purpose: "signup" });
+  const ev = await c.call("POST", "/api/account/otp/email/verify-signup", { email, code: mail.body.devCode });
+  const r = await c.call("POST", "/api/account/register", {
+    name: extra.name || `${type} user`,
+    email,
+    emailTicket: ev.body.data.emailTicket,
+    phone,
+    password: "Secret123",
+    confirmPassword: "Secret123",
+    accountType: type,
+    acceptTerms: true,
+    phoneTicket: ok.body.data.phoneTicket,
+    ...(["agency", "developer"].includes(type) ? { company: { name: extra.company || `${type} Co`, city: "Pune" } } : {}),
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  c.account = r.body.data;
+  c.phone = phone;
+  return c;
+}
+
+let png;
+async function photo() {
+  png ||= await sharp({ create: { width: 64, height: 48, channels: 3, background: "#6633ec" } }).png().toBuffer();
+  return png;
+}
+
+const listing = {
+  title: "Sunny 2 BHK apartment near the park",
+  purpose: "sale",
+  category: "residential",
+  type: "Apartment",
+  bhk: 2,
+  bathrooms: 2,
+  price: 8500000,
+  carpetArea: 950,
+  city: "Pune",
+  locality: "Baner",
+  description: "Bright corner flat with two balconies, covered parking and a view of the park.",
+  amenities: ["Lift", "Parking"],
+};
+
+// Creates a listing with a photo, submits it and has the admin approve it.
+async function liveListing(c, extra = {}) {
+  const created = await c.call("POST", "/api/app/properties", { ...listing, ...extra });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const id = created.body.data.id;
+  const up = await c.upload(await photo());
+  assert.equal(up.status, 201, JSON.stringify(up.body));
+  const media = await c.call("PUT", `/api/app/properties/${id}/media`, { items: [{ kind: "image", url: up.body.data.url }] });
+  assert.equal(media.status, 200);
+  assert.equal((await c.call("POST", `/api/app/properties/${id}/submit`)).status, 200);
+  assert.equal((await admin("POST", `/api/admin/properties/${id}/moderate`, { action: "approve" })).status, 200);
+  return (await c.call("GET", `/api/app/properties/${id}`)).body.data;
+}
+
+const enquire = (slug, body) =>
+  client().call("POST", `/api/public/india/properties/${slug}/enquiry`, {
+    name: "Ravi Buyer",
+    phone: "9811122233",
+    message: "Is it available?",
+    consent: true,
+    ...body,
+  });
+
+
+const { run, resetAi, takeDaily } = await import("../src/lib/ai/router.js");
+const { maskPII } = await import("../src/lib/ai/mask.js");
+const { parseQuery } = await import("../src/lib/queryParser.js");
+const { smartSearch } = await import("../src/lib/search.js");
+const { scanMessage } = await import("../src/lib/trust/scamPatterns.js");
+const { rebuildAll, due, backup } = await import("../src/lib/jobs.js");
+const { runAlerts, scoreLeads } = await import("../src/lib/alerts.js");
+const { runPackages } = await import("../src/lib/plans.js");
+const { chunk, answer } = await import("../src/lib/brochure.js");
+const { draftFromText, waSent } = await import("../src/lib/whatsapp.js");
+const m = await import("../src/lib/propertyMath.js");
+const crypto = (await import("crypto")).default;
+
+// Outside calls are faked: no test touches a real AI or WhatsApp server.
+const realFetch = globalThis.fetch;
+let outside = [];
+let reply = () => new Response("{}", { status: 500 });
+globalThis.fetch = (url, o) => {
+  if (String(url).startsWith("http://127.0.0.1")) return realFetch(url, o);
+  outside.push({ url: String(url), body: String(o?.body || "") });
+  return Promise.resolve(reply(String(url), o));
+};
+beforeEach(() => { outside = []; reply = () => new Response("{}", { status: 500 }); resetAi(); delete process.env.GEMINI_API_KEY; delete process.env.GROQ_API_KEY; });
+const says = (content) => new Response(JSON.stringify({ choices: [{ message: { content } }], usage: { total_tokens: 9 } }), { status: 200 });
+
+test("AI router: next provider on a 429, cache on repeat, masked data, null when all fail", async () => {
+  process.env.GEMINI_API_KEY = "a";
+  process.env.GROQ_API_KEY = "b";
+  reply = (u) => (u.includes("googleapis") ? new Response("{}", { status: 429 }) : says("Hello"));
+  const ask = [{ role: "user", content: "Call 98765 43210, Aadhaar 1234 5678 9012, about Baner" }];
+  const r = await run("explain", ask);
+  assert.equal(r.text, "Hello");
+  assert.equal(r.provider, "groq");
+  assert.ok(outside.every((o) => !/98765|1234 5678/.test(o.body)), "personal numbers never leave");
+  const n = outside.length;
+  assert.equal((await run("explain", ask)).cached, true);
+  assert.equal(outside.length, n);
+  reply = () => new Response("{}", { status: 500 });
+  resetAi();
+  assert.equal(await run("explain", [{ role: "user", content: "other" }]), null);
+  assert.equal(await run("document", ask), null, "documents never go to a cloud model without consent");
+  assert.ok(!outside.slice(n).some((o) => o.body.includes("Aadhaar")));
+  assert.ok(!maskPII("PAN ABCDE1234F").includes("ABCDE1234F"));
+  assert.equal(takeDaily("t", "me", 1).allowed, true);
+  assert.equal(takeDaily("t", "me", 1).allowed, false);
+});
+
+test("search text in English, Hinglish and Hindi becomes filters", () => {
+  const cases = [
+    ["2 BHK for rent in Pune under 20000", { bhk: 2, purpose: "rent", city: "Pune", maxPrice: 20000 }],
+    ["Nagpur 2BHK rent 15k", { bhk: 2, purpose: "rent", city: "Nagpur", maxPrice: 15000 }],
+    ["Mumbai mein 3 bhk flat kharidna hai 1.5 crore tak", { bhk: 3, purpose: "sale", city: "Mumbai", maxPrice: 15000000 }],
+    ["pune me 2bhk kiraye par chahiye 25 hazar tak", { bhk: 2, purpose: "rent", city: "Pune", maxPrice: 25000 }],
+    ["नागपुर में 2 बीएचके किराये पर 15000 तक", { bhk: 2, purpose: "rent", city: "Nagpur", maxPrice: 15000 }],
+    ["मुंबई में 1 बीएचके किराये पर", { bhk: 1, purpose: "rent", city: "Mumbai" }],
+    ["plot in Nashik below 40 lakh", { category: "land", city: "Nashik", maxPrice: 4000000 }],
+    ["3bhk apartment for sale in Bangalore 80 lakh", { bhk: 3, purpose: "sale", maxPrice: 8000000 }],
+    ["office space on rent in Thane", { category: "commercial", purpose: "rent", city: "Thane" }],
+    ["60 lakh ke andar 2 bhk Hyderabad", { bhk: 2, city: "Hyderabad", maxPrice: 6000000 }],
+  ];
+  for (const [q, want] of cases) {
+    const got = parseQuery(q);
+    for (const [k, v] of Object.entries(want)) assert.equal(got[k], v, q + " -> " + k + ": " + JSON.stringify(got));
+  }
+});
+
+test("scam messages warn; ordinary messages do not", () => {
+  for (const t of ["pehle 5000 token bhejo", "I am army officer, send QR", "Pay advance before visit to block the flat", "share the OTP you received", "scan this QR code to receive money"]) assert.equal(scanMessage(t).warn, true, t);
+  for (const t of ["Is parking available?", "Kal 5 baje visit kar sakte hain?", "The rent is 15000 and deposit is 30000", "My father was an army officer and we want a quiet home"]) assert.equal(scanMessage(t).warn, false, t);
+});
+
+test("loan and cost arithmetic", () => {
+  assert.equal(Math.round(m.emi(5000000, 8.5, 20)), 43391);
+  assert.ok(Math.abs(m.loanForEmi(m.emi(5000000, 8.5, 20), 8.5, 20) - 5000000) < 1);
+  assert.equal(m.loanEligibility({ income: 100000, existingEmi: 10000, rate: 8.5, years: 20 }).maxEmi, 40000);
+  assert.equal(m.maxLoanForPrice(3000000), 2700000);
+  assert.equal(m.maxLoanForPrice(10000000), 7500000);
+  const region = { male: 6, female: 5, registration: 1, registrationCap: 30000 };
+  assert.equal(m.stampDuty(region, 5000000, "male").total, 330000);
+  assert.equal(m.stampDuty(region, 5000000, "female").total, 280000);
+  assert.equal(m.totalCost({ price: 4000000, region, underConstruction: true, affordable: true }).gst, 40000);
+  assert.equal(m.totalCost({ price: 6000000, region, underConstruction: true, affordable: true }).gst, 300000);
+  assert.equal(m.offerRange({ price: 100, area: 0, medianSqft: 5 }), null);
+  const r = m.rentVsBuy({ price: 5000000, upfrontCosts: 350000, downPayment: 1000000, rate: 8.5, years: 20, rent: 15000 });
+  assert.equal(r.better, r.buyWealth >= r.rentWealth ? "buy" : "rent");
+});
+
+test("a phone number in the description stops the submit with the reason", async () => {
+  const c = await signup("owner");
+  const id = (await c.call("POST", "/api/app/properties", { ...listing, description: "Bright corner flat with two balconies. Call 98765 43210 to see it any day." })).body.data.id;
+  const up = await c.upload(await photo());
+  await c.call("PUT", "/api/app/properties/" + id + "/media", { items: [{ kind: "image", url: up.body.data.url }] });
+  const r = await c.call("POST", "/api/app/properties/" + id + "/submit");
+  assert.equal(r.status, 400);
+  assert.ok(r.body.missing.some((x) => x.includes("phone number")));
+});
+
+test("trust score has reasons; the same photo by another person is flagged for staff", async () => {
+  const noise = () => sharp(crypto.randomBytes(12 * 9 * 3), { raw: { width: 12, height: 9, channels: 3 } }).resize(480, 360).png().toBuffer();
+  const pic = await noise();
+  const add = async (c) => {
+    const id = (await c.call("POST", "/api/app/properties", listing)).body.data.id;
+    const up = await c.upload(pic, "photo.png", "?use=listing");
+    await c.call("PUT", "/api/app/properties/" + id + "/media", { items: [{ kind: "image", url: up.body.data.url }] });
+    return id;
+  };
+  const a = await signup("owner");
+  const first = await add(a);
+  const t = (await a.call("GET", "/api/app/properties/" + first + "/insights")).body.data;
+  assert.ok(t.trust.score > 0 && t.trust.reasons.some((r) => r.text.includes("Phone")));
+  const again = await add(a);
+  assert.ok(!(await a.call("GET", "/api/app/properties/" + again + "/insights")).body.data.flags.some((f) => f.code === "duplicate_photo"), "own photo may repeat");
+  const b = await signup("owner");
+  const copy = await add(b);
+  assert.ok((await b.call("GET", "/api/app/properties/" + copy + "/insights")).body.data.flags.some((f) => f.code === "duplicate_photo"));
+  assert.equal((await b.call("GET", "/api/app/properties/" + first + "/insights")).status, 404);
+});
+
+test("fair price needs five real listings, then labels and gives an offer range", async () => {
+  const c = await signup("owner");
+  const spot = { city: "Nashik", locality: "Gangapur Road" };
+  const ps = [];
+  for (const price of [5000000, 5000000, 5100000, 4900000]) ps.push(await liveListing(c, { ...spot, price, carpetArea: 1000 }));
+  rebuildAll();
+  let r = await client().call("GET", "/api/public/india/properties/" + ps[0].slug + "/offer");
+  assert.equal(r.body.data.enough, false);
+  const dear = await liveListing(c, { ...spot, price: 7000000, carpetArea: 1000 });
+  rebuildAll();
+  r = await client().call("GET", "/api/public/india/properties/" + dear.slug + "/offer");
+  assert.equal(r.body.data.label, "high");
+  assert.ok(r.body.data.offer.low < r.body.data.offer.high && r.body.data.offer.high < 7000000);
+  const loc = await client().call("GET", "/api/public/india/localities/nashik/gangapur-road");
+  assert.equal(loc.status, 200, JSON.stringify(loc.body));
+  assert.equal(loc.body.data.properties.length, 5);
+  // One feature at a time: this account has no package, so no featured place.
+  assert.equal((await c.call("POST", "/api/app/properties/" + dear.id + "/feature")).status, 402);
+
+  // Search, relevance and the saved-search alert use the same listings.
+  const s = await smartSearch("2 bhk in Nashik under 60 lakh");
+  assert.equal(s.total, 4);
+  const buyer = await signup("buyer");
+  assert.equal((await buyer.call("POST", "/api/app/searches", { filters: { city: "Nashik", bhk: 2 } })).status, 201);
+  await runAlerts();
+  assert.equal((await buyer.call("GET", "/api/app/notifications")).body.data.filter((n) => n.kind === "alert").length, 0, "old listings are not news");
+  await liveListing(c, { ...spot, price: 5200000, carpetArea: 1000 });
+  await runAlerts();
+  await runAlerts();
+  assert.equal((await buyer.call("GET", "/api/app/notifications")).body.data.filter((n) => n.kind === "alert").length, 1, "each match is sent once");
+});
+
+test("ten active listings turn an owner into an agent", async () => {
+  const c = await signup("owner");
+  for (let i = 0; i < 10; i++) await liveListing(c, { title: "Family flat number " + i + " in a quiet lane" });
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM properties WHERE owner_user_id = ? AND listed_by = 'agent'").get(c.account.id).n, 10);
+});
+
+test("chat: only the two people can read it, scams warn, three flags alert staff", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  const buyer = await signup("buyer");
+  assert.equal((await owner.call("POST", "/api/app/chats", { propertyId: p.id, body: "hi" })).status, 400);
+  const t = (await buyer.call("POST", "/api/app/chats", { propertyId: p.id, body: "Is parking available?" })).body.data.threadId;
+  const stranger = await signup("buyer");
+  assert.equal((await stranger.call("GET", "/api/app/chats/" + t)).status, 404);
+  assert.equal((await stranger.call("POST", "/api/app/chats/" + t + "/messages", { body: "x" })).status, 404);
+  for (let i = 0; i < 3; i++) assert.ok((await owner.call("POST", "/api/app/chats/" + t + "/messages", { body: "pehle 5000 token bhejo" })).body.data.warning.includes("1930"));
+  const seen = (await buyer.call("GET", "/api/app/chats/" + t)).body.data;
+  assert.equal(seen.messages.length, 4);
+  assert.ok(seen.messages[3].warning && !seen.messages[0].warning);
+  const flagged = await admin("GET", "/api/admin/flagged-users");
+  assert.ok(flagged.body.data.some((u) => u.id === owner.account.id && u.messages.length === 3));
+});
+
+test("visit slots cannot be double booked; cancel frees the time", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  const at = new Date(Date.now() + 2 * 864e5).toISOString();
+  assert.equal((await owner.call("POST", "/api/app/properties/" + p.id + "/slots", { times: ["2020-01-01T10:00:00Z"] })).status, 400);
+  assert.equal((await owner.call("POST", "/api/app/properties/" + p.id + "/slots", { times: [at] })).status, 201);
+  const slot = (await client().call("GET", "/api/public/india/properties/" + p.slug + "/insights")).body.data.slots[0];
+  const [a, b] = [await signup("buyer"), await signup("buyer")];
+  const both = await Promise.all([a, b].map((c) => c.call("POST", "/api/app/visits/book", { propertyId: p.id, slotId: slot.id })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409], JSON.stringify(both));
+  const winner = both[0].status === 201 ? a : b;
+  const loser = winner === a ? b : a;
+  const v = (await winner.call("GET", "/api/app/my-visits")).body.data[0];
+  assert.equal((await loser.call("POST", "/api/app/my-visits/" + v.id + "/cancel")).status, 404);
+  assert.equal((await winner.call("POST", "/api/app/my-visits/" + v.id + "/cancel")).status, 200);
+  assert.equal((await loser.call("POST", "/api/app/visits/book", { propertyId: p.id, slotId: slot.id, mode: "video" })).status, 201);
+  assert.ok((await loser.call("GET", "/api/app/my-visits")).body.data[0].link.startsWith("https://"));
+  await scoreLeads();
+  const leads = (await owner.call("GET", "/api/app/leads")).body.data;
+  assert.ok(leads.length >= 1 && leads.every((l) => typeof l.score === "string"));
+});
+
+test("three different people reporting hides the listing; one person cannot", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner);
+  const send = (c) => c.call("POST", "/api/public/india/properties/" + p.slug + "/report", { reason: "fake_listing" });
+  const same = client();
+  for (let i = 0; i < 4; i++) await send(same);
+  assert.equal(db.prepare("SELECT status FROM properties WHERE id = ?").get(p.id).status, "Active");
+  const ins = db.prepare("INSERT INTO property_reports (id, property_id, reason, reporter_hash) VALUES (?, ?, 'fraud', ?)");
+  ins.run("x1" + p.id, p.id, "h1");
+  db.prepare("UPDATE property_reports SET reporter_hash = 'h2' WHERE property_id = ? AND reporter_hash <> 'h1'").run(p.id);
+  await send(same);
+  const row = db.prepare("SELECT status, moderation_status FROM properties WHERE id = ?").get(p.id);
+  assert.deepEqual(row, { status: "Draft", moderation_status: "pending" });
+});
+
+const hook = (msg, secret = "app-secret") => {
+  const raw = JSON.stringify({ entry: [{ changes: [{ value: { messages: [msg] } }] }] });
+  return realFetch(base + "/api/public/whatsapp", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Signature-256": "sha256=" + crypto.createHmac("sha256", secret).update(raw).digest("hex") }, body: raw });
+};
+const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+
+test("WhatsApp: signature, phone check from the same number only, once, and the free limit", async () => {
+  reply = () => new Response("{}", { status: 200 });
+  assert.equal((await hook({ id: "bad", from: "919811100000", type: "text", text: { body: "hi" } }, "wrong")).status, 403);
+  const ok = await realFetch(base + "/api/public/whatsapp?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=77");
+  assert.equal(await ok.text(), "77");
+  const c = await signup("owner");
+  const verified = () => db.prepare("SELECT phone_verified v FROM users WHERE id = ?").get(c.account.id).v;
+  db.prepare("UPDATE users SET phone_verified = 0 WHERE id = ?").run(c.account.id);
+  const { code } = (await c.call("POST", "/api/app/phone-check")).body.data;
+  const text = { body: "VERIFY-" + code };
+  await hook({ id: "w1", from: "919999999999", type: "text", text });
+  await wait();
+  assert.equal(verified(), 0, "another number cannot verify this account");
+  const from = "91" + c.phone;
+  await hook({ id: "w2", from, type: "text", text });
+  await wait();
+  assert.equal(verified(), 1);
+  db.prepare("UPDATE users SET phone_verified = 0 WHERE id = ?").run(c.account.id);
+  await hook({ id: "w3", from, type: "text", text });
+  await wait();
+  assert.equal(verified(), 0, "a code works once");
+  const exp = (await c.call("POST", "/api/app/phone-check")).body.data.code;
+  db.prepare("UPDATE phone_verifications SET expires_at = '2020-01-01T00:00:00.000Z'").run();
+  await hook({ id: "w4", from, type: "text", text: { body: "VERIFY-" + exp } });
+  await wait();
+  assert.equal(verified(), 0, "an old code does not work");
+
+  const before = waSent();
+  await hook({ id: "w5", from, type: "text", text: { body: "Pune 2BHK 90 lakh" } });
+  await hook({ id: "w5", from, type: "text", text: { body: "Pune 2BHK 90 lakh" } });
+  await wait();
+  assert.equal(waSent(), before + 1, "one reply, repeats ignored");
+  await hook({ id: "w6", from, type: "text", text: { body: "Mujhe flat bechna hai 2BHK Pune 80 lakh 900 sqft" } });
+  await wait();
+  await hook({ id: "w7", from, type: "text", text: { body: "haan" } });
+  await wait();
+  const d = db.prepare("SELECT * FROM properties WHERE owner_user_id = ?").get(c.account.id);
+  assert.equal(d.status, "Draft");
+  assert.equal(d.price, 8000000);
+  assert.equal(draftFromText("ghar kiraye par dena hai 2bhk Nagpur 15000").purpose, "rent");
+  db.prepare("UPDATE wa_usage SET sent = 990").run();
+  await hook({ id: "w8", from, type: "text", text: { body: "Pune 2BHK" } });
+  await wait();
+  assert.equal(waSent(), 990);
+});
+
+test("packages: no price means contact us, UTR once, featured until the end, missed target is a refund", async () => {
+  const c = await signup("owner");
+  const buyer = await signup("buyer");
+  assert.equal((await buyer.call("GET", "/api/app/packages")).status, 404, "buyers never see packages");
+  const plan = (await c.call("GET", "/api/app/packages")).body.data.plans[0];
+  assert.equal(plan.price, null);
+  assert.equal((await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "123456789012" })).status, 409);
+  const saved = await admin("PUT", "/api/admin/plans/" + plan.code, { ...plan, price: 999, entitlements: { featured_count: 1, target_visits: 2 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal((await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "12" })).status, 400);
+  const paid = await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "123456789012" });
+  assert.equal(paid.status, 201);
+  assert.equal((await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "123456789012" })).status, 409);
+  const p = await liveListing(c);
+  assert.equal((await c.call("POST", "/api/app/properties/" + p.id + "/feature")).status, 402, "nothing starts before staff check the money");
+  assert.equal((await admin("POST", "/api/admin/subscriptions/" + paid.body.data.id, { action: "approve" })).status, 200);
+  assert.equal((await admin("POST", "/api/admin/subscriptions/" + paid.body.data.id, { action: "approve" })).status, 409);
+  assert.equal((await c.call("POST", "/api/app/properties/" + p.id + "/feature")).status, 200);
+  assert.equal((await client().call("GET", "/api/public/india/properties")).body.data[0].id, p.id);
+  db.prepare("UPDATE subscriptions SET ends_at = '2020-01-01T00:00:00.000Z'").run();
+  runPackages();
+  assert.equal(db.prepare("SELECT status FROM subscriptions WHERE id = ?").get(paid.body.data.id).status, "refund_due");
+  assert.equal(db.prepare("SELECT featured_until f FROM properties WHERE id = ?").get(p.id).f, null);
+});
+
+test("lead CSV is scoped and safe to open in a spreadsheet", async () => {
+  const c = await signup("owner");
+  const p = await liveListing(c);
+  assert.equal((await enquire(p.slug, { name: "=cmd|calc", message: "Hello" })).status, 201);
+  const get = async (x) => { let t = ""; const f = globalThis.fetch; globalThis.fetch = async (u, o) => { const r = await realFetch(u, o); t = await r.clone().text(); return r; }; await x.call("GET", "/api/app/leads-export.csv"); globalThis.fetch = f; return t; };
+  const csv = await get(c);
+  assert.ok(!/(^|,)"=/m.test(csv));
+  assert.equal(csv.trim().split("\r\n").length, 2);
+  assert.equal((await get(await signup("owner"))).trim().split("\r\n").length, 1);
+});
+
+test("deleting my data removes personal details and signs out", async () => {
+  const c = await signup("owner");
+  const p = await liveListing(c);
+  assert.equal((await c.call("POST", "/api/app/delete-my-data", {})).status, 400);
+  const r = await c.call("POST", "/api/app/delete-my-data", { confirm: "DELETE" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const u = db.prepare("SELECT * FROM users WHERE id = ?").get(c.account.id);
+  assert.ok(u.deleted_at && u.phone === null && u.name === "Deleted user");
+  assert.equal((await c.call("GET", "/api/app/properties")).status, 401);
+  assert.equal((await client().call("GET", "/api/public/india/properties/" + p.slug)).status, 404);
+});
+
+test("assistant and document check work without any AI key; admin pages need a login", async () => {
+  const r = await client().call("POST", "/api/public/india/assistant", { messages: [{ role: "user", content: "Pune mein 2 bhk dikhao" }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(r.body.data.text);
+  assert.equal((await client().call("POST", "/api/public/india/document-check", { text: "x".repeat(60), consent: true })).status, 503);
+  assert.equal((await client().call("POST", "/api/public/india/document-check", { text: "x".repeat(60) })).status, 400);
+  for (const u of ["usage", "plans", "rera", "flagged-users", "subscriptions", "config/bank_rates"]) {
+    assert.equal((await client().call("GET", "/api/admin/" + u)).status, 401, u);
+    assert.equal((await admin("GET", "/api/admin/" + u)).status, 200, u);
+  }
+  const w = (await admin("GET", "/api/admin/config/trust_weights")).body.data;
+  assert.equal((await admin("PUT", "/api/admin/config/trust_weights", { value: { ...w, phone: 99 } })).status, 400);
+});
+
+test("RERA result, brochure answers and job times", async () => {
+  const c = await signup("owner");
+  const p = await liveListing(c);
+  db.prepare("UPDATE properties SET rera_number = 'P52100012345' WHERE id = ?").run(p.id);
+  assert.equal((await admin("POST", "/api/admin/rera/" + p.id, { status: "verified", completion: "2024-01" })).status, 200);
+  assert.equal((await client().call("GET", "/api/public/india/properties/" + p.slug + "/insights")).body.data.rera.delayed, true);
+  await c.call("PUT", "/api/app/properties/" + p.id, { reraNumber: "P52100099999" });
+  assert.equal(db.prepare("SELECT rera_check r FROM properties WHERE id = ?").get(p.id).r, "", "a new number is not verified");
+  assert.ok(chunk([{ page: 1, text: "Pool. ".repeat(400) }]).length > 1);
+  db.prepare("INSERT INTO brochure_chunks (property_id, page, body) VALUES (?, 3, ?)").run(p.id, "Every 2 BHK gets one covered car parking.");
+  assert.deepEqual((await answer(p, "What is the parking policy?")).pages, [3]);
+  assert.equal((await answer(p, "Is there a temple?")).found, false, "it says so when the brochure has no answer");
+  assert.equal(due(new Date("2026-12-21T04:00:00Z")).weekly, "2026-12-21");
+  assert.equal(due(new Date("2026-12-22T19:00:00Z")).nightly, undefined);
+  await backup();
+  assert.equal(fs.readdirSync(path.join(dataDir, "backups")).length, 1);
+});

@@ -4,6 +4,7 @@ import { seed } from "./seed.js";
 import { createApp } from "./app.js";
 import { optimizeUploads } from "./optimizeUploads.js";
 import { runReminders } from "./lib/notify.js";
+import { tick as runJobs } from "./lib/jobs.js";
 
 if (process.env.NODE_ENV === "production" && (process.env.JWT_SECRET || "").length < 32) {
   console.error("JWT_SECRET must be at least 32 characters in production.");
@@ -31,4 +32,7 @@ createApp().listen(port, () => {
   };
   setInterval(tick, 5 * 60_000).unref();
   tick();
+  // Alerts, prices, trust scores, reports, backups (lib/jobs.js).
+  setInterval(runJobs, 5 * 60_000).unref();
+  setTimeout(runJobs, 20_000).unref();
 });

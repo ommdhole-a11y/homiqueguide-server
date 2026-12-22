@@ -9,6 +9,8 @@ import { normalizeEmail, normalizePhone } from "../../lib/validate.js";
 import { LEAD_SCOPE, findLeadFor, canManageLead, assignableUsers, findPropertyFor, canEditProperty, isOrgManager } from "../../lib/access.js";
 import { STAGES, STAGE_LABEL, ADMIN_STATUS, addActivity, findDuplicate } from "../../lib/leads.js";
 import { notify } from "../../lib/notify.js";
+import { hasEntitlement } from "../../lib/plans.js";
+import { refreshListing } from "../../lib/trust/index.js";
 import { fail, notFound, str, text, num, isoOrNull, oneOf, page, parseJson } from "./helpers.js";
 
 const router = Router();
@@ -28,6 +30,8 @@ function mapLeadRow(l) {
     budget: l.budget,
     stage: l.stage,
     stageLabel: STAGE_LABEL[l.stage] || l.stage,
+    score: hasEntitlement(l.owner_user_id || l.assigned_to || "", "ai_lead_score") ? l.score : "",
+    scoreReason: l.score_reason,
     propertyId: l.property_id,
     propertyTitle: l.property_title || "",
     propertySlug: l.property_slug || "",
@@ -263,6 +267,8 @@ function mapVisit(v) {
     outcome: v.outcome,
     assignedTo: v.assigned_to,
     assignedName: v.assigned_name,
+    mode: v.mode,
+    videoLink: v.video_link,
   };
 }
 
@@ -320,7 +326,10 @@ router.patch("/visits/:id", loadVisit, (req, res) => {
     addActivity(v.lead_id, req.account.id, "visit", `Site visit ${status.replace("_", " ")}${b.outcome ? `: ${text(b.outcome, 300)}` : ""}`, { visitId: v.id, status });
     if (status === "completed") {
       db.prepare("UPDATE leads SET stage = 'visit_done' WHERE id = ? AND stage IN ('new','contacted','qualified','visit_scheduled')").run(v.lead_id);
+      if (v.property_id) refreshListing(v.property_id);
     }
+    // A cancelled visit frees its time for someone else.
+    if (status === "cancelled") db.prepare("UPDATE visit_slots SET visit_id = NULL WHERE visit_id = ?").run(v.id);
   } else if (at !== v.scheduled_at) {
     addActivity(v.lead_id, req.account.id, "visit", `Site visit moved to ${at}`, { visitId: v.id });
   }

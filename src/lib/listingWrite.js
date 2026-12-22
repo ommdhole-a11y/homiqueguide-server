@@ -9,6 +9,7 @@ import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, TENA
 import { keyFromUrl } from "./storage.js";
 import { str, text, num, oneOf } from "../routes/app/helpers.js";
 import { normalizePhone } from "./validate.js";
+import { refreshListing } from "./trust/index.js";
 
 const AMENITY_MAX = 40;
 export const MEDIA_MAX = { image: 30, floor_plan: 10, document: 10 };
@@ -204,11 +205,13 @@ export function insertListing(v, { owner = null, org = null, listedBy, createdBy
     moderation,
     createdBy,
   });
+  refreshListing(id);
   return id;
 }
 
 // backToDraft: a change to a live or rejected listing made by its owner must be reviewed again.
 export function updateListing(id, v, { backToDraft = false } = {}) {
+  const before = db.prepare("SELECT rera_number FROM properties WHERE id = ?").get(id)?.rera_number || "";
   db.prepare(
     `UPDATE properties SET ${COLS.map((c) => `${c}=@${c}`).join(", ")}, location=@location, area=@area, bedrooms=@bhk,
        moderation_status = CASE WHEN @back THEN 'draft' ELSE moderation_status END,
@@ -218,6 +221,9 @@ export function updateListing(id, v, { backToDraft = false } = {}) {
   // Until a listing has ever been public its address can follow the details
   // (the first save knows only type and place; BHK comes a step later).
   db.prepare("UPDATE properties SET slug = ? WHERE id = ? AND approved_at IS NULL AND status = 'Draft' AND moderation_status IN ('draft', 'changes_requested')").run(makeSlug(v, id), id);
+  // A changed RERA number has to be checked again.
+  db.prepare("UPDATE properties SET rera_check = '', rera_checked_at = NULL, rera_completion = '' WHERE id = ? AND rera_number <> ?").run(id, before);
+  refreshListing(id);
 }
 
 // A photo must be one of our stored images; documents and PDFs stay on the API server.
@@ -249,5 +255,6 @@ export function replaceMedia(propertyId, items, { backToDraft = false } = {}) {
          status = CASE WHEN ? THEN 'Draft' ELSE status END WHERE id = ?`
     ).run(cover, backToDraft ? 1 : 0, backToDraft ? 1 : 0, propertyId);
   })();
+  refreshListing(propertyId);
   return null;
 }

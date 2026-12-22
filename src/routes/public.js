@@ -11,6 +11,8 @@ import { loadAccount, requireAccount } from "../lib/accounts.js";
 import { createListingLead } from "../lib/leads.js";
 import { listingContact } from "../lib/listingContact.js";
 import { shareImage } from "../lib/shareImage.js";
+import { notify } from "../lib/notify.js";
+import { refreshListing } from "../lib/trust/index.js";
 import { publicPostList, publicPost, BLOG_CATEGORIES } from "./blog.js";
 import { publicNewsList, publicNews, NEWS_CATEGORIES } from "./news.js";
 
@@ -33,7 +35,7 @@ router.get("/:region/properties", requireRegion, (req, res) => {
         .all(req.region)
     : db
         .prepare(
-          "SELECT * FROM properties WHERE region = ? AND status = 'Active' AND deleted_at IS NULL ORDER BY updated_at DESC"
+          "SELECT * FROM properties WHERE region = ? AND status = 'Active' AND deleted_at IS NULL ORDER BY (featured_until IS NOT NULL AND featured_until > strftime('%Y-%m-%dT%H:%M:%fZ','now')) DESC, updated_at DESC"
         )
         .all(req.region);
   res.json({ data: rows.map(mapProperty) });
@@ -259,9 +261,21 @@ router.post("/:region/properties/:slug/report", requireRegion, limitReport, load
   if (!property) return res.status(404).json({ error: "Listing not found." });
   const reason = String(req.body?.reason || "");
   if (!REPORT_REASONS.includes(reason)) return res.status(400).json({ error: "Choose a reason." });
-  db.prepare("INSERT INTO property_reports (id, property_id, reporter_user_id, reason, details) VALUES (?, ?, ?, ?, ?)").run(
-    nanoid(), property.id, req.account?.id || null, reason, cleanString(req.body?.details, 1000)
+  // One report per person counts, so nobody can hide a listing alone.
+  const reporter = crypto.createHash("sha256").update(clientIp(req)).digest("hex").slice(0, 32);
+  const again = db.prepare("SELECT 1 FROM property_reports WHERE property_id = ? AND status = 'open' AND (reporter_hash = ? OR reporter_user_id = ?)").get(property.id, reporter, req.account?.id || "");
+  if (again) return res.status(201).json({ message: "Thanks. Our team will review this listing." });
+  db.prepare("INSERT INTO property_reports (id, property_id, reporter_user_id, reason, details, reporter_hash) VALUES (?, ?, ?, ?, ?, ?)").run(
+    nanoid(), property.id, req.account?.id || null, reason, cleanString(req.body?.details, 1000), reporter
   );
+  const open = db.prepare("SELECT COUNT(*) n FROM property_reports WHERE property_id = ? AND status = 'open'").get(property.id).n;
+  if (open >= 3) {
+    db.prepare("UPDATE properties SET moderation_status = 'pending', status = 'Draft', submitted_at = datetime('now') WHERE id = ?").run(property.id);
+    db.prepare("INSERT INTO moderation_events (property_id, action, note) VALUES (?, 'hidden', 'Hidden after 3 reports; waiting for review')").run(property.id);
+    notify(property.owner_user_id || property.created_by, "property_moderation", "Your listing is hidden for a check", `${property.title}. Several people reported it. Our team will review it soon.`, `/properties/${property.id}`);
+    audit(req, "property.hidden_by_reports", { actorId: null, entity: "property", entityId: property.id });
+  }
+  refreshListing(property.id);
   res.status(201).json({ message: "Thanks. Our team will review this listing." });
 });
 

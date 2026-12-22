@@ -9,6 +9,7 @@ import { audit } from "../lib/security.js";
 import { revokeAllSessions } from "../lib/accounts.js";
 import { mapListing } from "../lib/properties.js";
 import { notify } from "../lib/notify.js";
+import { refreshListing, checkBroker, trustOf } from "../lib/trust/index.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -27,6 +28,9 @@ router.get("/overview", (_req, res) => {
       ownerListingsLive: count("SELECT COUNT(*) n FROM properties WHERE (owner_user_id IS NOT NULL OR organization_id IS NOT NULL) AND status = 'Active' AND deleted_at IS NULL"),
       openReports: count("SELECT COUNT(*) n FROM property_reports WHERE status = 'open'"),
       pendingVerifications: count("SELECT COUNT(*) n FROM verification_requests WHERE status = 'pending'"),
+      flaggedUsers: count("SELECT COUNT(*) n FROM users WHERE needs_review <> '' AND deleted_at IS NULL"),
+      reraToCheck: count("SELECT COUNT(*) n FROM properties WHERE rera_number <> '' AND rera_check = '' AND status = 'Active' AND region = 'India' AND deleted_at IS NULL"),
+      pendingPayments: count("SELECT COUNT(*) n FROM subscriptions WHERE status IN ('pending','refund_due')"),
       organizations: count("SELECT COUNT(*) n FROM organizations WHERE deleted_at IS NULL"),
       leadsWeek: count("SELECT COUNT(*) n FROM leads WHERE created_at >= datetime('now','-7 days') AND deleted_at IS NULL"),
     },
@@ -53,6 +57,8 @@ router.get("/moderation", (req, res) => {
       ownerEmail: r.owner_email,
       ownerPhone: r.owner_phone,
       organizationName: r.org_name || "",
+      flags: JSON.parse(r.review_flags || "[]"),
+      trust: trustOf(r.id, r.trust_score),
       history: db.prepare("SELECT action, note, created_at FROM moderation_events WHERE property_id = ? ORDER BY created_at DESC LIMIT 10").all(r.id),
     })),
   });
@@ -72,6 +78,8 @@ router.post("/properties/:id/moderate", (req, res) => {
   ).run(next, note, next === "approved" ? "Active" : "Draft", next, p.id);
   db.prepare("INSERT INTO moderation_events (property_id, actor_id, action, note) VALUES (?, ?, ?, ?)").run(p.id, req.user.id, next, note);
   const title = { approved: "Your listing is live", rejected: "Your listing was not approved", changes_requested: "Changes needed on your listing" }[next];
+  refreshListing(p.id);
+  if (next === "approved") checkBroker(p.owner_user_id);
   const recipients = new Set([p.owner_user_id, p.created_by].filter(Boolean));
   for (const u of recipients) notify(u, "property_moderation", title, `${p.title}${note ? `: ${note}` : ""}`, `/properties/${p.id}`);
   audit(req, `property.${next}`, { entity: "property", entityId: p.id, meta: { note } });
@@ -147,11 +155,14 @@ router.post("/verifications/:id", (req, res) => {
   db.transaction(() => {
     db.prepare("UPDATE verification_requests SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ?").run(status, note, req.user.id, v.id);
     if (status === "approved") {
+      if (v.kind === "property") return;
       if (v.organization_id) db.prepare("UPDATE organizations SET verified_at = datetime('now') WHERE id = ?").run(v.organization_id);
       else db.prepare("UPDATE user_profiles SET verified_at = datetime('now') WHERE user_id = ?").run(v.user_id);
     }
   })();
-  notify(v.user_id, "verification", status === "approved" ? "You are now verified" : "Verification not approved", note, "/settings/verification");
+  const listing = v.kind === "property" ? JSON.parse(v.details) : null;
+  if (listing) refreshListing(listing.propertyId);
+  notify(v.user_id, "verification", listing ? `Document ${status}: ${listing.title}` : status === "approved" ? "You are now verified" : "Verification not approved", note, listing ? `/properties/${listing.propertyId}` : "/settings/verification");
   audit(req, `verification.${status}`, { entity: "verification", entityId: v.id });
   res.json({ success: true });
 });
@@ -176,6 +187,7 @@ router.patch("/reports/:id", (req, res) => {
     .prepare("UPDATE property_reports SET status = ?, resolution_note = ?, resolved_at = CASE WHEN ? = 'open' THEN NULL ELSE datetime('now') END WHERE id = ?")
     .run(status, clip(req.body?.note, 500), status, req.params.id);
   if (!r.changes) return res.status(404).json({ error: "Report not found." });
+  refreshListing(db.prepare("SELECT property_id FROM property_reports WHERE id = ?").get(req.params.id).property_id);
   audit(req, `report.${status}`, { entity: "report", entityId: req.params.id });
   res.json({ success: true });
 });
