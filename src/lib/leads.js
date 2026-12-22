@@ -139,3 +139,22 @@ export function createProjectLead({ project, name, email, phone, message, budget
   for (const t of targets) notify(t, "lead_new", `Partner lead: ${name}`, project.name, `/leads/${id}`);
   return db.prepare("SELECT * FROM leads WHERE id = ?").get(id);
 }
+
+// Someone using the WhatsApp bot: one lead per person for buying or renting and
+// one for selling, so ten searches are ten lines on one lead, not ten leads.
+export function addWhatsAppLead({ phone, name, interest, message, budget = "" }) {
+  const since = new Date(Date.now() - DUPLICATE_DAYS * 864e5).toISOString().replace("T", " ").slice(0, 19);
+  const old = db.prepare("SELECT id FROM leads WHERE phone = ? AND source = 'whatsapp_bot' AND property_id IS NULL AND (interest = 'selling') = ? AND deleted_at IS NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 1").get(phone, interest === "selling" ? 1 : 0, since);
+  if (old) {
+    addActivity(old.id, null, "whatsapp", message);
+    db.prepare("UPDATE leads SET message = ?, interest = ?, name = ?, budget = CASE WHEN ? <> '' THEN ? ELSE budget END WHERE id = ?").run(message, interest, name, budget, budget, old.id);
+    return old.id;
+  }
+  const id = nanoid();
+  db.prepare(
+    `INSERT INTO leads (id, name, email, phone, interest, region, status, message, source, date, stage, budget, updated_at)
+     VALUES (?, ?, '', ?, ?, 'India', 'New', ?, 'whatsapp_bot', date('now'), 'new', ?, datetime('now'))`
+  ).run(id, name, phone, interest, message, budget);
+  addActivity(id, null, "created", message, { source: "whatsapp_bot" });
+  return id;
+}

@@ -13,7 +13,7 @@ process.env.JWT_SECRET = "test-secret-that-is-long-enough-for-checks-123456";
 process.env.SMS_PROVIDER = "console";
 process.env.NODE_ENV = "test";
 for (const k of ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CF_ACCOUNT_ID", "OLLAMA_URL"]) delete process.env[k];
-Object.assign(process.env, { WA_PHONE_ID: "1", WA_TOKEN: "t", WA_APP_SECRET: "app-secret", WA_VERIFY_TOKEN: "verify-me", WA_NUMBER: "919000000000" });
+Object.assign(process.env, { WA_PHONE_ID: "1", WA_TOKEN: "t", WA_APP_SECRET: "app-secret", WA_VERIFY_TOKEN: "verify-me", WA_NUMBER: "919000000000", WA_PHOTO_WAIT_MS: "60" });
 
 const { default: db } = await import("../src/db.js");
 const { createApp } = await import("../src/app.js");
@@ -170,7 +170,8 @@ const { rebuildAll, due, backup } = await import("../src/lib/jobs.js");
 const { runAlerts, scoreLeads } = await import("../src/lib/alerts.js");
 const { runPackages } = await import("../src/lib/plans.js");
 const { chunk, answer } = await import("../src/lib/brochure.js");
-const { draftFromText, waSent } = await import("../src/lib/whatsapp.js");
+const { waSent } = await import("../src/lib/whatsapp.js");
+const { draftFromText, readPlace, readSize } = await import("../src/lib/waBot.js");
 const m = await import("../src/lib/propertyMath.js");
 const crypto = (await import("crypto")).default;
 
@@ -409,18 +410,130 @@ test("WhatsApp: signature, phone check from the same number only, once, and the 
   await hook({ id: "w5", from, type: "text", text: { body: "Pune 2BHK 90 lakh" } });
   await wait();
   assert.equal(waSent(), before + 1, "one reply, repeats ignored");
-  await hook({ id: "w6", from, type: "text", text: { body: "Mujhe flat bechna hai 2BHK Pune 80 lakh 900 sqft" } });
-  await wait();
-  await hook({ id: "w7", from, type: "text", text: { body: "haan" } });
-  await wait();
-  const d = db.prepare("SELECT * FROM properties WHERE owner_user_id = ?").get(c.account.id);
-  assert.equal(d.status, "Draft");
-  assert.equal(d.price, 8000000);
   assert.equal(draftFromText("ghar kiraye par dena hai 2bhk Nagpur 15000").purpose, "rent");
   db.prepare("UPDATE wa_usage SET sent = 990").run();
   await hook({ id: "w8", from, type: "text", text: { body: "Pune 2BHK" } });
   await wait();
   assert.equal(waSent(), 990);
+});
+
+// Plays a chat: text, a button id ("#list") or a photo, and gives the replies.
+function chat(from, name) {
+  let n = 0;
+  return async (...msgs) => {
+    const start = outside.length;
+    for (const m of msgs) {
+      const id = `${from}-${++n}`;
+      const msg = m === "photo" ? { type: "image", image: { id: "777" } } : m.startsWith("#") ? { type: "interactive", interactive: { type: "button_reply", button_reply: { id: m.slice(1) } } } : { type: "text", text: { body: m } };
+      const raw = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ wa_id: from, profile: { name } }], messages: [{ id, from, ...msg }] } }] }] });
+      await realFetch(base + "/api/public/whatsapp", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Signature-256": "sha256=" + crypto.createHmac("sha256", "app-secret").update(raw).digest("hex") }, body: raw });
+    }
+    await wait(msgs.includes("photo") ? 900 : 120);
+    return outside.slice(start).filter((o) => o.url.endsWith("/messages")).map((o) => JSON.parse(o.body));
+  };
+}
+const bodyOf = (m) => m.text?.body || m.interactive.body.text;
+const idsOf = (m) => (m.interactive?.action.buttons?.map((b) => b.reply.id) || m.interactive?.action.sections?.[0].rows.map((x) => x.id) || []);
+const checkSizes = (list) => list.forEach((m) => {
+  const a = m.interactive?.action;
+  a?.buttons?.forEach((b) => assert.ok(b.reply.title.length <= 20 && b.reply.title));
+  a?.sections?.[0].rows.forEach((x) => assert.ok(x.title.length <= 24 && (x.description || "").length <= 72));
+  assert.ok(!/[\u0900-\u097F]/.test(bodyOf(m)), "replies use Roman letters");
+});
+
+test("WhatsApp bot: search by buttons or text, one lead for the team, owner lead only when asked", async () => {
+  db.prepare("DELETE FROM wa_usage").run();
+  reply = () => new Response("{}", { status: 200 });
+  const owner = await signup("owner");
+  const p = await liveListing(owner, { price: 7100000 });
+  const from = "919822200001";
+  const say = chat(from, "Asha Buyer");
+  const leads = () => db.prepare("SELECT * FROM leads WHERE phone = ?").all("+" + from);
+  let out = await say("Hi");
+  assert.equal(out.length, 1);
+  assert.deepEqual(idsOf(out[0]), ["list", "find", "more"]);
+  assert.equal(leads().length, 0, "a hello is not a lead");
+  assert.deepEqual(idsOf((await say("#find"))[0]), ["f:sale", "f:rent", "f:project"]);
+  assert.ok(idsOf((await say("#f:sale"))[0]).includes("fc:Pune"));
+  assert.ok(idsOf((await say("Pune"))[0]).includes("fk:flat"));
+  assert.ok(idsOf((await say("#fk:flat"))[0]).includes("fb:2"));
+  assert.ok(idsOf((await say("2"))[0]).includes("fm:7500000"));
+  out = await say("75 lakh");
+  checkSizes(out);
+  assert.ok(idsOf(out[0]).includes("x:" + p.id), bodyOf(out[0]));
+  assert.equal(leads().length, 1);
+  assert.match(leads()[0].message, /Kharidna, 2 BHK, Flat \/ Apartment, Pune/);
+  assert.equal(leads()[0].name, "Asha Buyer");
+  assert.match(leads()[0].budget, /75 lakh/);
+  out = await say("#x:" + p.id);
+  assert.match(bodyOf(out[0]), new RegExp(p.slug));
+  assert.equal(leads().length, 1, "looking adds a line, not a lead");
+  await say("#i:" + p.id);
+  const mine = leads().find((l) => l.property_id === p.id);
+  assert.equal(mine.owner_user_id, owner.account.id);
+  const days = idsOf((await say("#v:" + p.id))[0]);
+  await say("#" + days[0]);
+  assert.equal(leads().length, 2, "a visit joins the same lead");
+  const list = (await admin("GET", "/api/admin/leads?region=India")).body?.data || (await admin("GET", "/api/leads?region=India")).body.data;
+  assert.equal(list.filter((l) => l.phone === "+" + from && l.source === "whatsapp_bot").length, 2);
+  out = await say("Pune 2BHK 90 lakh");
+  assert.equal(out.length, 1, "a full request is answered at once");
+  assert.equal(leads().length, 2);
+});
+
+test("WhatsApp bot: a whole property with photos goes to review, with an account for the sender", async () => {
+  const jpg = await photo();
+  reply = (u) => (u.endsWith("/777") ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/x", mime_type: "image/jpeg", file_size: 900 })) : u.includes("fbsbx") ? new Response(jpg) : new Response("{}", { status: 200 }));
+  assert.deepEqual(readPlace("Baner, Pune"), { city: "Pune", locality: "Baner" });
+  assert.deepEqual(readPlace("Pratap Nagar Nagpur"), { city: "Nagpur", locality: "Pratap Nagar" });
+  assert.equal(readSize("2 guntha").n, 2178);
+  assert.equal(readSize("120 gaj").unit, "sqyd");
+  const from = "919822200002";
+  const say = chat(from, "Rahul");
+  const step = async (m, want) => {
+    const out = await say(m);
+    checkSizes(out);
+    assert.equal(out.length, 1, m + ": one reply");
+    assert.match(bodyOf(out[0]) + idsOf(out[0]).join(), want, m);
+  };
+  await step("#list", /l:sale/);
+  await step("#l:sale", /lk:flat/);
+  await step("#lk:flat", /lb:2/);
+  await step("#lb:2", /Area aur city/);
+  await step("Pratap Nagar", /kis city/);
+  await step("Nagpur", /Price aur size/);
+  await step("65", /samajh nahi/);
+  await step("65 lakh, 950 sqft", /lf:semi/);
+  await step("#lf:semi", /photos yahin/);
+  await step("#done", /koi photo nahi/);
+  const burst = await say("photo", "photo", "photo");
+  assert.equal(burst.length, 1, "three photos, one reply");
+  assert.match(bodyOf(burst[0]), /3 photo/);
+  await step("#done", /naam aur email/);
+  await step("Rahul Sharma", /Sahi email/);
+  await step("Rahul Sharma, rahul.wa@test.dev", /Confirm dabane/);
+  await step("#edit", /e:price/);
+  await step("#e:price", /Price aur size/);
+  await step("70 lakh 950 sqft", /70 lakh/);
+  assert.equal(db.prepare("SELECT 1 FROM users WHERE phone = ?").get("+" + from), undefined, "no account before Confirm");
+  await step("#ok", /upload ho gayi/);
+  await step("#ok", /swagat/);
+  const u = db.prepare("SELECT * FROM users WHERE phone = ?").get("+" + from);
+  assert.equal(u.phone_verified, 1);
+  const rows = db.prepare("SELECT * FROM properties WHERE owner_user_id = ?").all(u.id);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].moderation_status, rows[0].price, rows[0].locality, rows[0].city, rows[0].bhk, rows[0].carpet_area], ["pending", 7000000, "Pratap Nagar", "Nagpur", 2, 950]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM property_media WHERE property_id = ?").get(rows[0].id).n, 3);
+  const sell = db.prepare("SELECT * FROM leads WHERE phone = ?").all("+" + from);
+  assert.equal(sell.length, 1);
+  assert.equal(sell[0].interest, "selling");
+  const n = outside.length;
+  assert.equal((await admin("POST", "/api/admin/properties/" + rows[0].id + "/moderate", { action: "approve" })).status, 200);
+  await wait();
+  assert.match(outside.slice(n).map((o) => o.body).join(), /live hai/);
+  // Details in one message skip the questions already answered.
+  await step("Mujhe 3BHK flat rent par dena hai Pune 25000 1200 sqft", /kaunsa area/);
+  await step("cancel", /band kar diya/);
 });
 
 test("packages: no price means contact us, UTR once, featured until the end, missed target is a refund", async () => {

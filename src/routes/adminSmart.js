@@ -7,7 +7,7 @@ import { audit } from "../lib/security.js";
 import { notify } from "../lib/notify.js";
 import { DEFAULTS, getConfig, setConfig } from "../lib/config.js";
 import { PROVIDERS } from "../lib/ai/providers.js";
-import { waReady, waSent, WA_SOFT } from "../lib/whatsapp.js";
+import { waReady, waSent, waLimits } from "../lib/whatsapp.js";
 import { mapPlan, activate } from "../lib/plans.js";
 import { rebuildAll } from "../lib/jobs.js";
 
@@ -21,7 +21,7 @@ router.get("/usage", (_req, res) => {
       providers: Object.keys(PROVIDERS).map((name) => ({ name, ready: Boolean(PROVIDERS[name]()), ...db.prepare("SELECT IFNULL(SUM(calls),0) calls, IFNULL(SUM(failures),0) failures, IFNULL(SUM(tokens),0) tokens FROM ai_usage WHERE provider = ? AND day = date('now')").get(name) })),
       cacheHits: db.prepare("SELECT IFNULL(SUM(calls),0) n FROM ai_usage WHERE provider = 'cache' AND day = date('now')").get().n,
       days: db.prepare("SELECT day, SUM(calls) calls, SUM(failures) failures FROM ai_usage WHERE provider <> 'cache' AND day > date('now','-14 days') GROUP BY day ORDER BY day DESC").all(),
-      whatsapp: { ready: waReady(), sent: waSent(), limit: 1000, slowsAt: WA_SOFT },
+      whatsapp: { ready: waReady(), sent: waSent(), limit: waLimits().limit, slowsAt: waLimits().soft },
       jobs: db.prepare("SELECT key, value, updated_at FROM app_config WHERE key LIKE 'job:%'").all(),
     },
   });

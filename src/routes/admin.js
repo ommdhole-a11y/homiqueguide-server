@@ -9,6 +9,7 @@ import { audit } from "../lib/security.js";
 import { revokeAllSessions } from "../lib/accounts.js";
 import { mapListing } from "../lib/properties.js";
 import { notify } from "../lib/notify.js";
+import { sendIfOpen, SITE, DASH } from "../lib/whatsapp.js";
 import { refreshListing, checkBroker, trustOf } from "../lib/trust/index.js";
 
 const router = Router();
@@ -82,6 +83,14 @@ router.post("/properties/:id/moderate", (req, res) => {
   if (next === "approved") checkBroker(p.owner_user_id);
   const recipients = new Set([p.owner_user_id, p.created_by].filter(Boolean));
   for (const u of recipients) notify(u, "property_moderation", title, `${p.title}${note ? `: ${note}` : ""}`, `/properties/${p.id}`);
+  // Wrote to us on WhatsApp in the last day: tell the owner there too.
+  const phone = db.prepare("SELECT phone FROM users WHERE id = ?").get(p.owner_user_id || p.created_by)?.phone;
+  const news = {
+    approved: `Badhai ho, aapki property live hai: ${p.title}\n${SITE()}/properties/${p.slug}`,
+    rejected: `Aapki property approve nahi hui: ${p.title}\nKaaran: ${note}\n${DASH()}/properties/${p.id}`,
+    changes_requested: `Aapki property mein badlav chahiye: ${p.title}\n${note}\n${DASH()}/properties/${p.id}`,
+  }[next];
+  if (p.region === "India") sendIfOpen(phone, news).catch(() => {});
   audit(req, `property.${next}`, { entity: "property", entityId: p.id, meta: { note } });
   res.json({ success: true });
 });

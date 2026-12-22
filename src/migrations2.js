@@ -137,4 +137,14 @@ export const PLATFORM_AI_MIGRATIONS = (addColumn) => [
       ].forEach(([code, audience, name, d, f, e], i) => plan.run(code, audience, name, d, JSON.stringify(f), JSON.stringify(e), i));
     },
   },
+  {
+    // Where each person is in the WhatsApp chat (search or property upload).
+    id: "014_whatsapp_flows",
+    up(db) {
+      addColumn(db, "wa_contacts", "name", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "wa_contacts", "step", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "wa_contacts", "data", "TEXT NOT NULL DEFAULT '{}'");
+      addColumn(db, "wa_contacts", "state_at", "TEXT NOT NULL DEFAULT ''");
+    },
+  },
 ];

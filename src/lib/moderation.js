@@ -5,6 +5,7 @@ import { run } from "./ai/router.js";
 import { refreshListing } from "./trust/index.js";
 import { audit } from "./security.js";
 import { notify } from "./notify.js";
+import { fillAutoText, missingForSubmit } from "./properties.js";
 
 const digits = (s) => s.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966));
 const PHONE = /(?<!\d)(?:\+?91[\s-]?|0)?[6-9](?:[\s.-]?\d){9}(?!\d)/;
@@ -21,6 +22,20 @@ export function textProblems(p) {
     !EMAIL.test(t) && LINK.test(t) && "Remove website links from the title and description.",
     ABUSE.test(t) && "Remove abusive words from the title and description.",
   ].filter(Boolean);
+}
+
+// Sends a draft for review. Returns { missing }: empty when it was sent.
+export function submitForReview(id, actorId, req = null) {
+  const full = fillAutoText(db.prepare("SELECT * FROM properties WHERE id = ?").get(id));
+  const missing = [...missingForSubmit(full), ...textProblems(full)];
+  if (missing.length) return { missing };
+  db.prepare(
+    "UPDATE properties SET moderation_status = 'pending', submitted_at = datetime('now'), moderation_note = '', status = 'Draft', updated_at = datetime('now') WHERE id = ?"
+  ).run(id);
+  db.prepare("INSERT INTO moderation_events (property_id, actor_id, action) VALUES (?, ?, 'submitted')").run(id, actorId);
+  audit(req, "property.submitted", { actorId, entity: "property", entityId: id });
+  reviewSubmitted(id, req).catch((e) => console.error("Listing check failed:", e.message));
+  return { missing };
 }
 
 // AUTO_PUBLISH=true lets a clean listing go live without waiting for staff. Off

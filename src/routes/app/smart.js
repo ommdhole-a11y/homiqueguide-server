@@ -302,7 +302,12 @@ router.post("/delete-my-data", rateLimit({ name: "delete-data", limit: 5, window
     db.prepare("UPDATE lead_activities SET body = '' WHERE actor_id = ?").run(u.id);
     db.prepare("UPDATE site_visits SET status = CASE WHEN status = 'scheduled' THEN 'cancelled' ELSE status END, buyer_user_id = NULL WHERE buyer_user_id = ?").run(u.id);
     db.prepare("UPDATE properties SET deleted_at = datetime('now'), status = 'Draft', contact_name = '', contact_phone = '', whatsapp_phone = '', address = '', latitude = NULL, longitude = NULL WHERE owner_user_id = ?").run(u.id);
-    if (u.phone) db.prepare("DELETE FROM wa_contacts WHERE phone = ?").run(u.phone);
+    if (u.phone) {
+      db.prepare("DELETE FROM wa_contacts WHERE phone = ?").run(u.phone);
+      const bot = "SELECT id FROM leads WHERE phone = ? AND source = 'whatsapp_bot'";
+      db.prepare(`UPDATE lead_activities SET body = '' WHERE lead_id IN (${bot})`).run(u.phone);
+      db.prepare("UPDATE leads SET name = 'Deleted user', phone = '', message = '' WHERE phone = ? AND source = 'whatsapp_bot'").run(u.phone);
+    }
     db.prepare("UPDATE users SET name = 'Deleted user', email = ?, phone = NULL, password_hash = '', phone_verified = 0, email_verified = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").run(`deleted-${u.id}@deleted.invalid`, u.id);
   })();
   revokeAllSessions(u.id);

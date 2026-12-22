@@ -16,7 +16,8 @@ import { answer } from "../lib/brochure.js";
 import { getConfig } from "../lib/config.js";
 import { run, takeDaily, aiAvailable } from "../lib/ai/router.js";
 import { mapPlan } from "../lib/plans.js";
-import { waReady, validSignature, handleMessage } from "../lib/whatsapp.js";
+import { waReady, validSignature } from "../lib/whatsapp.js";
+import { handleMessage } from "../lib/waBot.js";
 import { inr } from "../lib/alerts.js";
 
 const router = Router();
@@ -133,7 +134,7 @@ router.get("/whatsapp", (req, res) => {
 router.post("/whatsapp", (req, res) => {
   if (!waReady() || !validSignature(req.rawBody, req.headers["x-hub-signature-256"])) return res.sendStatus(403);
   res.sendStatus(200); // Meta wants an answer at once
-  for (const e of req.body?.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) handleMessage(m).catch((err) => console.error("WhatsApp message failed:", err.message));
+  for (const e of req.body?.entry || []) for (const c of e.changes || []) for (const m of c.value?.messages || []) handleMessage(m, c.value.contacts?.find((p) => p.wa_id === m.from)?.profile?.name).catch((err) => console.error("WhatsApp message failed:", err.message));
 });
 
 export default router;

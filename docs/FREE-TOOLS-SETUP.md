@@ -39,10 +39,22 @@ next one is tried, then plain rules.
 
 1. Verify the business in Meta Business Manager and add a number that is not used in the WhatsApp app.
 2. Set `WA_PHONE_ID`, `WA_TOKEN`, `WA_APP_SECRET`, `WA_VERIFY_TOKEN`, `WA_NUMBER`.
+   On the server `/root/hq-setup.sh whatsapp` asks for the app secret and token, saves them and connects the webhook.
 3. Webhook URL: `<API_PUBLIC_URL>/api/public/whatsapp`, field `messages`.
 
 From 1 October 2026 each number gets 1,000 free service messages a month; later
 ones are charged. https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing.md
+
+What the bot does (`src/lib/waBot.js`):
+
+- "Hi" or "menu" shows three buttons: List my property, Find a property, Other services.
+- Find: asks buy/rent, city, type, BHK and budget, or takes them from one message, then shows homes with a photo and link.
+- List: asks the details, takes photos in the chat, creates an account for a new number after Confirm, and sends the property for review.
+- Admin > Leads: one lead per person for buying/renting and one for selling, source "WhatsApp bot". "Interested" and "Visit" also give the lead to the owner or agent.
+- The owner hears on WhatsApp when the listing is approved or sent back, if they wrote in the last 24 hours.
+
+One full upload takes about 12 replies and a search about 7, so 1,000 replies are roughly 70 uploads. New chats
+stop at 90% and all replies at 99% of the limit. Set `WA_MONTHLY_LIMIT` above 1000 only after adding a payment method at Meta.
 
 ## 4. Nearby places
 
