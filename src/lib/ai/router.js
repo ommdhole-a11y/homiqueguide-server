@@ -11,6 +11,8 @@ const PUBLIC_CHAIN = ["gemini", "groq", "openrouter", "workersai", "ollama"];
 export const TASKS = {
   chat: { maxTokens: 700, cache: false },
   search: { maxTokens: 250, json: true },
+  whatsapp: { maxTokens: 300, json: true },
+  photos: { maxTokens: 150, json: true, cache: false, sees: true }, // only Gemini here can look at pictures
   describe: { maxTokens: 700, json: true },
   scam: { maxTokens: 60, json: true },
   moderate: { maxTokens: 120, json: true },
@@ -40,7 +42,7 @@ const maskMessage = (m) => (typeof m.content === "string" ? { ...m, content: mas
 export async function run(task, messages, { tools, cloudOk = false } = {}) {
   const t = TASKS[task];
   if (!t) throw new Error(`Unknown AI task ${task}`);
-  const chain = t.private && !cloudOk ? ["ollama"] : PUBLIC_CHAIN;
+  const chain = t.private && !cloudOk ? ["ollama"] : t.sees ? ["gemini"] : PUBLIC_CHAIN;
   const safe = messages.map(maskMessage);
   const cacheable = t.cache !== false && !tools;
   const hash = crypto.createHash("sha256").update(JSON.stringify([task, safe])).digest("hex");

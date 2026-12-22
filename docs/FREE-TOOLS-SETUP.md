@@ -50,6 +50,8 @@ What the bot does (`src/lib/waBot.js`):
 - "Hi" or "menu" shows three buttons: List my property, Find a property, Other services.
 - Find: asks buy/rent, city, type, BHK and budget, or takes them from one message, then shows homes with a photo and link.
 - List: asks the details, takes photos in the chat, creates an account for a new number after Confirm, and sends the property for review.
+- Spelling mistakes ("20 lack 1250sqfit", "bhopaal") are fixed by rules; what the rules cannot read goes to the AI. After photos the bot goes on by itself.
+- Photos that do not show a property are taken out once; if sent again they are kept and flagged for staff.
 - Admin > Leads: one lead per person for buying/renting and one for selling, source "WhatsApp bot". "Interested" and "Visit" also give the lead to the owner or agent.
 - The owner hears on WhatsApp when the listing is approved or sent back, if they wrote in the last 24 hours.
 

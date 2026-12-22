@@ -47,6 +47,8 @@ export function refreshListing(id) {
   // The AI text check is written separately (moderation.js): keep its flag.
   const ai = JSON.parse(p.review_flags || "[]").find((f) => f.code === "ai_text");
   if (ai) flags.push(ai);
+  const odd = JSON.parse(p.review_flags || "[]").find((f) => f.code === "ai_photo");
+  if (odd) flags.push(odd);
 
   db.transaction(() => {
     db.prepare("DELETE FROM trust_signals WHERE property_id = ?").run(id);

@@ -17,6 +17,43 @@ const UNIT = { k: 1e3, hazar: 1e3, hazaar: 1e3, thousand: 1e3, l: 1e5, lac: 1e5,
 const NUM = "(?:rs\\.?|₹)?\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(k|hazaa?r|thousand|lacs?|lakhs?|l|crores?|cr|karod)?\\b";
 const FEATURES = { school: /school/, hospital: /hospital|clinic/, metro: /metro/, park: /\bparks?\b|garden/, parking: /parking/, lift: /\blift\b|elevator/, gym: /\bgym\b/, balcony: /balcon/, security: /security|gated|cctv/, market: /market|mall/ };
 
+// Common spellings from phones: "20 lack 1250sqft", "2 bkh falt banglore".
+const SQFT = "(?:sq(?:uare|ure|uer|are)?\\.?\\s*-?\\s*f(?:ee|oo|ei|i|e|u)?t+s?|sqfit|sft|feet|foot|fit|sqf|sq(?!\\.?\\s*[-.]?\\s*(?:m|y|k)))";
+const TYPOS = [
+  [/(\d)\s*(?:la+[ck]?[ckhq]*[se]?|lkhs?|lk)\b/gi, "$1 lakh"],
+  [/(\d)\s*(?:k?[ck]a?r+o+[rd]e?s?|crores?|cror+e?s?|crr|koti)\b/gi, "$1 crore"],
+  [/(\d)\s*(?:ha[jz]+a*r+|hzr|hjr|thou?sa?nd?s?)\b/gi, "$1 thousand"],
+  [new RegExp("(\\d)\\s*" + SQFT + "\\b\\.?(?!\\s*(?:wide|road|rasta))", "gi"), "$1 sq ft"],
+  [/(\d)\s*(?:bkh|bhkk|bhk's|bhks|b h k|bhl)\b/gi, "$1 bhk"],
+  [/\b(?:fla+t+e?s?|falts?|flt|fleats?|fla+tt?)\b/gi, "flat"], [/\b(?:app?art?e?ments?|apartmnt|aprtment|appt)\b/gi, "apartment"],
+  [/\b(?:plo+tt?e?s?|plat|polt|ploat)\b/gi, "plot"], [/\b(?:bunglows?|banglows?|bungalo|bangalow)\b/gi, "bungalow"], [/\bvil+a+s?\b/gi, "villa"],
+  [/\b(?:off?ice?s?|offce|offis)\b/gi, "office"], [/\b(?:duka+n|dukk?a+n|shopp?s?)\b/gi, "shop"],
+  [/\b(?:kira+ya+|karaya|kiraye?|rentt|rant)\b/gi, "kiraye"], [/\b(?:b[ea]ch?a?na|becna)\b/gi, "bechna"],
+];
+const CITY_ALT = { dilli: "delhi", benglore: "bangalore", bangluru: "bangalore", bengluru: "bangalore", blr: "bangalore", hydrabad: "hyderabad", hyd: "hyderabad", ahmdabad: "ahmedabad", amdavad: "ahmedabad", gurugaon: "gurgaon", vadodra: "vadodara", baroda: "vadodara", allahabad: "", banaras: "varanasi", trivandrum: "" };
+const VOWEL = /^[aeiou]$/;
+// One slip of the finger: a letter missing or extra, two swapped, or a wrong
+// vowel. A changed consonant is another town (Rampur is not Raipur).
+function slip(a, b) {
+  if (a === b || a[0] !== b[0] || a.length < 5 || b.length < 5) return false;
+  if (a.length === b.length) {
+    const d = [...a].flatMap((c, i) => (c === b[i] ? [] : [i]));
+    return (d.length === 1 && VOWEL.test(a[d[0]]) && VOWEL.test(b[d[0]])) || (d.length === 2 && d[1] === d[0] + 1 && a[d[0]] === b[d[1]] && a[d[1]] === b[d[0]]);
+  }
+  const [long, short] = a.length > b.length ? [a, b] : [b, a];
+  return long.length === short.length + 1 && [...long].some((_, i) => long.slice(0, i) + long.slice(i + 1) === short);
+}
+export function fixSpelling(input) {
+  let s = String(input || "").slice(0, 1000);
+  for (const [re, to] of TYPOS) s = s.replace(re, to);
+  const known = Object.keys(CITIES);
+  if (known.some((c) => new RegExp("\\b" + c + "\\b", "i").test(s))) return s;
+  return s.replace(/[a-z]{3,}/gi, (w) => {
+    const l = w.toLowerCase();
+    return CITY_ALT[l] || known.find((c) => slip(l, c)) || w;
+  });
+}
+
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 let placeCache = { at: 0, rows: [] };
 function livePlaces() {
@@ -27,7 +64,7 @@ function livePlaces() {
 }
 
 export function parseQuery(input) {
-  let s = ` ${String(input || "").toLowerCase().slice(0, 300)} `.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966));
+  let s = ` ${fixSpelling(input).toLowerCase().slice(0, 300)} `.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966));
   for (const [re, to] of HI) s = s.replace(re, to);
   s = s.replace(/\s+/g, " ");
   const f = { city: "", locality: "", purpose: "", category: "", type: "", bhk: null, minPrice: null, maxPrice: null, furnishing: "", features: [], sort: "" };

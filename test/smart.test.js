@@ -503,13 +503,12 @@ test("WhatsApp bot: a whole property with photos goes to review, with an account
   await step("Pratap Nagar", /kis city/);
   await step("Nagpur", /Price aur size/);
   await step("65", /samajh nahi/);
-  await step("65 lakh, 950 sqft", /lf:semi/);
+  await step("65 lack 950sqfit", /lf:semi/);
   await step("#lf:semi", /photos yahin/);
   await step("#done", /koi photo nahi/);
   const burst = await say("photo", "photo", "photo");
   assert.equal(burst.length, 1, "three photos, one reply");
-  assert.match(bodyOf(burst[0]), /3 photo/);
-  await step("#done", /naam aur email/);
+  assert.match(bodyOf(burst[0]), /3 photo mil gayi[^]*naam aur email/, "goes on by itself");
   await step("Rahul Sharma", /Sahi email/);
   await step("Rahul Sharma, rahul.wa@test.dev", /Confirm dabane/);
   await step("#edit", /e:price/);
@@ -534,6 +533,46 @@ test("WhatsApp bot: a whole property with photos goes to review, with an account
   // Details in one message skip the questions already answered.
   await step("Mujhe 3BHK flat rent par dena hai Pune 25000 1200 sqft", /kaunsa area/);
   await step("cancel", /band kar diya/);
+});
+
+test("WhatsApp bot: spelling mistakes, AI reading and wrong photos", async () => {
+  const { fixSpelling, parseQuery } = await import("../src/lib/queryParser.js");
+  for (const t of ["20 lack 1250sqft", "20 lach ,1250sqft", "20 lac 1250 sq feet", "20lakhs, 1250 sqfit", "20 laakh 1250 square feet", "20 lk 1250 sft"]) {
+    const d = draftFromText(t);
+    assert.deepEqual([d.price, d.carpetArea], [2000000, 1250], t);
+  }
+  assert.equal(draftFromText("2 karod 100 sq mtr").areaUnit, "sqm");
+  assert.equal(draftFromText("1.5 caror").price, 15000000);
+  assert.equal(readSize("30x40").n, 1200);
+  assert.equal(readSize("30 feet road"), null);
+  assert.deepEqual(readPlace("Ayodhya extension bhopaal"), { city: "Bhopal", locality: "Ayodhya Extension" });
+  assert.equal(parseQuery("2 bkh falt banglore").city, "Bangalore");
+  assert.equal(parseQuery("2 bkh falt banglore").bhk, 2);
+  for (const t of ["Rampur", "Satna", "Nagaur", "kothi chahiye", "thanks", "large house"]) assert.equal(fixSpelling(t), t);
+
+  process.env.GEMINI_API_KEY = "a";
+  const jpg = await photo();
+  let field = {}, bad = [1];
+  reply = (u, o) => {
+    if (u.includes("generativelanguage")) return says(JSON.stringify(String(o.body).includes("image_url") ? { bad } : field));
+    if (u.endsWith("/777")) return new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/x", mime_type: "image/jpeg", file_size: 900 }));
+    return u.includes("fbsbx") ? new Response(jpg) : new Response("{}", { status: 200 });
+  };
+  const from = "919822200003";
+  const say = chat(from, "Meena");
+  const last = async (...m) => bodyOf((await say(...m)).at(-1));
+  await say("#list", "#l:sale", "#lk:plot", "Kolar, Bhopal");
+  field = { price: 2000000, size: 1250, unit: "sqft" };
+  assert.match(await last("bees laakhh ka hai barah sau pachas foot"), /photos yahin/, "AI reads what rules cannot");
+  assert.match(await last("photo"), /property ki nahi lag rahi/);
+  assert.match(await last("photo"), /1 photo mil gayi/, "a second try is kept");
+  assert.match(await last("Meena, meena.wa@test.dev"), /Confirm dabane/);
+  field = { price: 2500000 };
+  assert.match(await last("daam pachees kar do"), /25 lakh/, "a correction at the summary");
+  assert.match(await last("#ok"), /upload ho gayi/);
+  const p = db.prepare("SELECT * FROM properties ORDER BY rowid DESC LIMIT 1").get();
+  assert.equal(p.plot_area, 1250);
+  assert.match(p.review_flags, /ai_photo/, "staff see the doubt");
 });
 
 test("packages: no price means contact us, UTR once, featured until the end, missed target is a refund", async () => {
