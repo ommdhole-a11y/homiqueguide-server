@@ -21,7 +21,7 @@ export const TOOLS = [
   fn("search_listings", "Find live homes, plots or offices in India.", { query: { ...S, description: "The full request in the user's words, with city, budget, BHK and buy or rent" } }, ["query"]),
   fn("compare_listings", "Compare 2 or 3 listings by slug.", { slugs: { type: "array", items: S } }, ["slugs"]),
   fn("calc_emi", "Monthly EMI of a home loan.", { loan: { ...N, description: "rupees" }, rate: { ...N, description: "percent a year, if the user gave one" }, years: N }, ["loan"]),
-  fn("calc_total_cost", "Price plus stamp duty, registration and GST.", { price: N, city: S, buyer: { type: "string", enum: ["male", "female", "joint"] }, under_construction: { type: "boolean" } }, ["price", "city"]),
+  fn("calc_total_cost", "Price plus stamp duty, registration and GST.", { price: N, city: { ...S, description: "city, and the state too when known" }, buyer: { type: "string", enum: ["male", "female", "joint"] }, under_construction: { type: "boolean" } }, ["price", "city"]),
   fn("loan_eligibility", "How big a home loan a salary supports.", { monthly_income: N, existing_emi: N, years: N }, ["monthly_income"]),
   fn("book_visit", "Show open visit times for a listing.", { slug: S }, ["slug"]),
   fn("get_locality_report", "Live prices and places nearby for a locality.", { locality: S }, ["locality"]),
@@ -67,11 +67,11 @@ const IMPL = {
   calc_total_cost({ price, city, buyer, under_construction: uc }) {
     const P = n(price, 0, 1e11, 0);
     const region = regionForCity(getConfig("stamp_duty"), city);
-    if (!P || !region) return { data: { error: "Price and a covered city are needed", cities: getConfig("stamp_duty").regions.map((x) => x.label) }, blocks: [], text: "Price aur city batayein, jaise “Pune mein 60 lakh ke ghar ka total kharcha”." };
+    if (!P || !region) return { data: { error: "Price and city are needed. If the city was given, ask which state it is in" }, blocks: [], text: "Price, city aur state batayein, jaise “Pune mein 60 lakh ke ghar ka total kharcha”." };
     const t = totalCost({ price: P, region, buyer: ["male", "female", "joint"].includes(buyer) ? buyer : "male", underConstruction: Boolean(uc) });
     const duty = t.stamp.duty + t.stamp.surcharge + t.stamp.extra;
     const rows = { Price: inr(P), "Stamp duty": inr(duty), Registration: inr(t.stamp.registration), ...(uc ? { GST: inr(t.gst) } : {}), Total: inr(t.total) };
-    return { data: { ...rows, stampDutyPercent: `${+((duty / P) * 100).toFixed(2)}%`, registrationPercent: `${region.registration}%`, region: region.label, note: "Estimate. Check the rate with the sub-registrar." }, blocks: [{ type: "facts", title: `Total cost, ${region.label}`, rows, link: "/calculators/total-cost" }], text: `Kul kharcha lagbhag ${inr(t.total)}. Stamp duty ka rate estimate hai, sub-registrar se confirm karein.` };
+    return { data: { ...rows, stampDutyPercent: `${+((duty / P) * 100).toFixed(2)}%`, registrationPercent: `${+((t.stamp.registration / P) * 100).toFixed(2)}%`, note2: region.check || "", region: region.label, note: "Estimate for a home in town limits. Check the rate with the sub-registrar." }, blocks: [{ type: "facts", title: `Total cost, ${region.label}`, rows, link: "/calculators/total-cost" }], text: `Kul kharcha lagbhag ${inr(t.total)}. ${region.label} ka rate estimate hai, sub-registrar se confirm karein.` };
   },
   loan_eligibility({ monthly_income: inc, existing_emi: ex, years }) {
     const e = loanEligibility({ income: n(inc, 0, 1e9, 0), existingEmi: n(ex, 0, 1e9, 0), rate: rate(), years: n(years, 1, 30, 20) });
@@ -116,7 +116,7 @@ export async function byRules(text, ctx) {
   const wantsCompare = /compare|tulna|तुलना|farak|difference/.test(t);
   if (/salary|income|eligib|tankhwah|kamai|kitna loan/.test(t)) return [await call("loan_eligibility", { monthly_income: amount, years })];
   if (/\bemi\b|kist|installment/.test(t)) return [await call("calc_emi", { loan: amount, rate: pct, years })];
-  if (/total (cost|kharcha)|kharcha|stamp|registration|registry/.test(t)) return [await call("calc_total_cost", { price: amount, city: f.city, buyer: /mahila|woman|women|wife|female/.test(t) ? "female" : "male", under_construction: /under construction/.test(t) })];
+  if (/total (cost|kharcha)|kharcha|stamp|registration|registry/.test(t)) return [await call("calc_total_cost", { price: amount, city: regionForCity(getConfig("stamp_duty"), f.city) ? f.city : text, buyer: /mahila|woman|women|wife|female/.test(t) ? "female" : "male", under_construction: /under construction/.test(t) })];
   if (/visit|dekhne|site visit|appointment/.test(t) && slugs.length) {
     const nth = /(second|dusr|doosr|\b2\b)/.test(t) ? 1 : /(third|teesr|tisr|\b3\b)/.test(t) ? 2 : 0;
     return [await call("book_visit", { slug: slugs[nth] || slugs[0] })];

@@ -21,21 +21,29 @@ export function loanForEmi(monthly, annualRate, years) {
   return (monthly * (f - 1)) / (r * f);
 }
 
-export function regionForCity(config, city) {
-  const c = String(city || "").trim().toLowerCase();
-  return config.regions.find((r) => r.cities.includes(c)) || null;
+// place: a city, a state, or a sentence that names one.
+export function regionForCity(config, place) {
+  const c = String(place || "").trim().toLowerCase();
+  if (!c) return null;
+  const exact = config.regions.find((r) => r.cities.includes(c) || r.state === c);
+  if (exact) return exact;
+  // The longest name wins: "navi mumbai" before "mumbai". Short city names are
+  // also ordinary words ("puri"), so in a sentence only longer ones count.
+  const names = config.regions.flatMap((r) => [...(r.state ? [[r.state, r]] : []), ...r.cities.filter((x) => x.length > 4 || x === "pune").map((x) => [x, r])]).sort((a, b) => b[0].length - a[0].length);
+  return names.find(([n]) => new RegExp(`(^|[^a-z])${n}($|[^a-z])`).test(c))?.[1] || null;
 }
 
 // buyer: male | female | joint
 export function stampDuty(region, value, buyer = "male") {
   let pct;
-  if (region.slabs) pct = region.slabs.find(([upTo]) => upTo == null || value <= upTo)[1];
+  const slabs = (buyer === "female" && region.femaleSlabs) || (buyer === "joint" && region.jointSlabs) || region.slabs;
+  if (slabs) pct = slabs.find(([upTo]) => upTo == null || value <= upTo)[1];
   else if (buyer === "female" && (!region.femaleUpTo || value <= region.femaleUpTo)) pct = region.female;
   else pct = buyer === "joint" ? region.joint ?? region.male : region.male;
   const duty = (value * pct) / 100;
   const surcharge = (duty * (region.dutySurchargePct || 0)) / 100;
   const extra = (value * (region.extra || 0)) / 100;
-  const regPct = buyer === "female" && region.registrationFemale != null ? region.registrationFemale : region.registration;
+  const regPct = (buyer === "female" ? region.registrationFemale : buyer === "joint" ? region.registrationJoint : null) ?? region.registration;
   const registration = Math.min((value * regPct) / 100, region.registrationCap || Infinity);
   return { pct, duty: r0(duty), surcharge: r0(surcharge), extra: r0(extra), registration: r0(registration), total: r0(duty + surcharge + extra + registration) };
 }

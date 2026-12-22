@@ -233,6 +233,30 @@ test("scam messages warn; ordinary messages do not", () => {
   for (const t of ["Is parking available?", "Kal 5 baje visit kar sakte hain?", "The rent is 15000 and deposit is 30000", "My father was an army officer and we want a quiet home"]) assert.equal(scanMessage(t).warn, false, t);
 });
 
+test("stamp duty: every state and union territory, found by city, state or sentence", async () => {
+  const { STAMP_DUTY: sd } = await import("../src/lib/stampDuty.js");
+  assert.equal(new Set(sd.regions.map((r) => r.code.split("-")[0])).size, 36);
+  const names = sd.regions.flatMap((r) => r.cities);
+  assert.equal(new Set(names).size, names.length, "no city twice");
+  for (const r of sd.regions) for (const b of ["male", "female", "joint"]) for (const v of [2e6, 5e6, 2e7]) {
+    const t = m.stampDuty(r, v, b).total / v;
+    assert.ok(t > 0.02 && t < 0.15, r.code + b + v + " " + t);
+  }
+  const at = (place, v, b) => m.stampDuty(m.regionForCity(sd, place), v, b).total;
+  assert.equal(at("Bhopal", 2000000, "male"), 250000); // 12.5%, the state's chart
+  assert.equal(at("Bhopal", 2000000, "female"), 210000);
+  assert.equal(at("Patna", 5000000, "male"), 550000);
+  assert.equal(at("Patna", 5000000, "female"), 525000);
+  assert.equal(at("Hyderabad", 5000000, "male"), 375000);
+  assert.equal(at("Delhi", 5000000, "female"), 300000);
+  assert.equal(at("Guwahati", 5000000, "female"), 200000);
+  assert.equal(at("Goa", 6000000, "male"), 420000);
+  assert.equal(m.regionForCity(sd, "Navi Mumbai").code, "MH");
+  assert.equal(m.regionForCity(sd, "ranchi mein 50 lakh ke ghar ka kharcha").code, "JH");
+  assert.equal(m.regionForCity(sd, "Bemetara, Chhattisgarh").code, "CG");
+  assert.equal(m.regionForCity(sd, "puri jaankari do"), null);
+});
+
 test("loan and cost arithmetic", () => {
   assert.equal(Math.round(m.emi(5000000, 8.5, 20)), 43391);
   assert.ok(Math.abs(m.loanForEmi(m.emi(5000000, 8.5, 20), 8.5, 20) - 5000000) < 1);
