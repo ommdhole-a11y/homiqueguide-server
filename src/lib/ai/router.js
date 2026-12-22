@@ -77,7 +77,9 @@ export async function run(task, messages, { tools, cloudOk = false } = {}) {
 }
 
 function shape(t, message) {
-  const text = String(message.content || "").trim();
+  let text = String(message.content || "").trim();
+  // Shown as plain text (and read aloud), so markdown marks would be visible.
+  if (!t.json) text = text.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,4} +/gm, "").replace(/^\* +/gm, "- ");
   let json = null;
   if (t.json) {
     try {

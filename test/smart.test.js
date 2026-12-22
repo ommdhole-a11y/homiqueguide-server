@@ -158,6 +158,12 @@ const enquire = (slug, body) =>
 const { run, resetAi, takeDaily } = await import("../src/lib/ai/router.js");
 const { maskPII } = await import("../src/lib/ai/mask.js");
 const { parseQuery } = await import("../src/lib/queryParser.js");
+
+test("a big budget without a purpose means buying", () => {
+  assert.equal(parseQuery("2 bhk nagpur 40 lakh tak").purpose, "sale");
+  assert.equal(parseQuery("office nagpur 40 lakh tak").purpose, "");
+  assert.equal(parseQuery("2 bhk nagpur 15000 tak").purpose, "rent");
+});
 const { smartSearch } = await import("../src/lib/search.js");
 const { scanMessage } = await import("../src/lib/trust/scamPatterns.js");
 const { rebuildAll, due, backup } = await import("../src/lib/jobs.js");

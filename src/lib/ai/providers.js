@@ -42,7 +42,9 @@ async function post(p, path, body, ms) {
 
 export async function chatCall(p, model, { messages, maxTokens, json, tools }) {
   const out = await post(p, "/chat/completions", {
-    model, messages, max_tokens: maxTokens, temperature: 0.3,
+    // gpt-oss thinks first and that counts as output: keep it short and leave room for it.
+    model, messages, max_tokens: maxTokens + (model.includes("gpt-oss") ? 500 : 0), temperature: 0.3,
+    ...(model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
     ...(json ? { response_format: { type: "json_object" } } : {}),
     ...(tools ? { tools, tool_choice: "auto" } : {}),
   }, p.slow ? 90_000 : 20_000);

@@ -73,6 +73,8 @@ export function parseQuery(input) {
   }
   // "30k tak" with no purpose can only be a monthly rent.
   if (!f.purpose && f.maxPrice && f.maxPrice < 200_000) f.purpose = "rent";
+  // and "40 lakh tak" for a home or land can only be a purchase.
+  if (!f.purpose && f.category !== "commercial" && Math.max(f.maxPrice || 0, f.minPrice || 0) >= 1_000_000) f.purpose = "sale";
 
   for (const [name, re] of Object.entries(FEATURES)) if (re.test(s)) f.features.push(name);
   if (/cheap|sasta|saste|sasti|lowest/.test(s)) f.sort = "price";
