@@ -52,6 +52,8 @@ What the bot does (`src/lib/waBot.js`):
 - List: asks the details, takes photos in the chat, creates an account for a new number after Confirm, and sends the property for review.
 - Spelling mistakes ("20 lack 1250sqfit", "bhopaal") are fixed by rules; what the rules cannot read goes to the AI. After photos the bot goes on by itself.
 - Photos that do not show a property are taken out once; if sent again they are kept and flagged for staff.
+- Free questions are answered by `src/lib/waBrain.js`: it uses the calculators, live listings, our blog and `src/lib/waKnowledge.js` (edit help texts and facts there). A figure or promise that is not in those sources is never sent. 40 AI answers a day per person.
+- AI limits: Groq gives 8,000 tokens a minute and 100 requests a day per model, Gemini has its own free limit. When all are used up the bot still works with buttons, sums and help texts.
 - Admin > Leads: one lead per person for buying/renting and one for selling, source "WhatsApp bot". "Interested" and "Visit" also give the lead to the owner or agent.
 - The owner hears on WhatsApp when the listing is approved or sent back, if they wrote in the last 24 hours.
 

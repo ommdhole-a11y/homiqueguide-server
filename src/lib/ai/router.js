@@ -23,7 +23,8 @@ export const TASKS = {
 };
 const CACHE_DAYS = 30;
 const COOL_MS = 60_000;
-const cooling = new Map(); // provider -> time it may be tried again
+const cooling = new Map(); // provider, or "provider model" -> time it may be tried again
+const resting = (k) => (cooling.get(k) || 0) > Date.now();
 
 const today = () => new Date().toISOString().slice(0, 10);
 const count = (provider, task, ok, tokens = 0) =>
@@ -39,7 +40,7 @@ export const resetAi = () => cooling.clear();
 const maskMessage = (m) => (typeof m.content === "string" ? { ...m, content: maskPII(m.content) } : m);
 
 // Returns { text, json, message, provider, cached } or null.
-export async function run(task, messages, { tools, cloudOk = false } = {}) {
+export async function run(task, messages, { tools, cloudOk = false, ms, again = false } = {}) {
   const t = TASKS[task];
   if (!t) throw new Error(`Unknown AI task ${task}`);
   const chain = t.private && !cloudOk ? ["ollama"] : t.sees ? ["gemini"] : PUBLIC_CHAIN;
@@ -53,12 +54,14 @@ export async function run(task, messages, { tools, cloudOk = false } = {}) {
       return { ...shape(t, { content: hit.response }), provider: hit.model, cached: true };
     }
   }
+  let soon = 0; // the shortest wait a busy free model asked for
   for (const name of chain) {
     const p = PROVIDERS[name]();
-    if (!p || (cooling.get(name) || 0) > Date.now()) continue;
+    if (!p || resting(name)) continue;
     for (const model of p.models) {
+      if (resting(`${name} ${model}`)) continue;
       try {
-        const { message, tokens } = await chatCall(p, model, { messages: safe, maxTokens: t.maxTokens, json: t.json, tools });
+        const { message, tokens } = await chatCall(p, model, { messages: safe, maxTokens: t.maxTokens, json: t.json, tools, ms });
         const out = shape(t, message);
         if (t.json && !out.json) throw new Error("Not JSON");
         count(name, task, true, tokens);
@@ -71,9 +74,20 @@ export async function run(task, messages, { tools, cloudOk = false } = {}) {
           cooling.set(name, Date.now() + 10 * COOL_MS);
           break;
         }
-        if (model === p.models.at(-1)) cooling.set(name, Date.now() + COOL_MS);
+        // 400: this one answer went wrong (a malformed tool call), not the provider.
+        // 429: the free limit is per minute and per model, so a short rest is
+        // enough. A model that hangs would keep people waiting: longer rest.
+        if (e.status !== 400) cooling.set(`${name} ${model}`, Date.now() + (e.status === 429 ? (e.retry ? Math.min(e.retry, 600) * 1000 : COOL_MS / 4) : e.name === "TimeoutError" ? 3 * COOL_MS : COOL_MS));
+        if (e.status === 429 && e.retry) soon = Math.min(soon || 1e9, e.retry);
+        // Someone is waiting in a chat: a slow provider gets one chance, not one per model.
+        if (ms && e.name === "TimeoutError") break;
       }
     }
+  }
+  // In a chat, a few seconds more is better than no answer. Once only.
+  if (ms && !again && soon && soon <= 9) {
+    await new Promise((r) => setTimeout(r, soon * 1000 + 300));
+    return run(task, messages, { tools, cloudOk, ms, again: true });
   }
   return null;
 }

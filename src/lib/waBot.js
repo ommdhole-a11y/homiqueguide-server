@@ -16,12 +16,25 @@ import { createListingLead, addWhatsAppLead } from "./leads.js";
 import { listingImageName } from "./seo.js";
 import { saveAsWebp, isRasterImage, deleteUploadIfUnused } from "../routes/uploads.js";
 import { inr } from "./alerts.js";
-import { SITE, DASH, waSent, waLimits, sendText, sendButtons, sendList, media, finishPhoneCheck } from "./whatsapp.js";
+import { SITE, DASH, waSent, waLimits, media, finishPhoneCheck } from "./whatsapp.js";
+import * as wa from "./whatsapp.js";
+import { think, QUESTION, UNSURE } from "./waBrain.js";
+import { byRules } from "./assistant.js";
+import { HELP, helpFor } from "./waKnowledge.js";
 
 const FLOW_MS = 24 * 3600_000;
 const DAY_MESSAGES = 100;
 const DAY_PHOTOS = 80;
 const PHOTO_WAIT = () => Number(process.env.WA_PHOTO_WAIT_MS) || 8000;
+
+// ------------------------------------------------ what was said
+
+const history = (phone) => JSON.parse(db.prepare("SELECT chat FROM wa_contacts WHERE phone = ?").get(phone)?.chat || "[]");
+const remember = (phone, t, me = 0) => t && db.prepare("UPDATE wa_contacts SET chat = ? WHERE phone = ?").run(JSON.stringify([...history(phone), { t: t.slice(0, 500), me }].slice(-10)), phone);
+const said = (send) => (to, body, ...rest) => (remember(to, body, 1), send(to, body, ...rest));
+const sendText = said(wa.sendText);
+const sendButtons = said(wa.sendButtons);
+const sendList = said(wa.sendList);
 
 // ------------------------------------------------ small helpers
 
@@ -124,6 +137,7 @@ function dropPhotos(c) {
 }
 // Nightly: chats left half way lose their details and unused photos.
 export function cleanFlows() {
+  db.prepare("UPDATE wa_contacts SET chat = '[]' WHERE chat <> '[]' AND last_in_at < ?").run(new Date(Date.now() - FLOW_MS).toISOString());
   const old = db.prepare("SELECT phone, data FROM wa_contacts WHERE data <> '{}' AND state_at < ?").all(new Date(Date.now() - FLOW_MS).toISOString());
   for (const r of old) {
     dropPhotos({ data: JSON.parse(r.data) });
@@ -163,11 +177,12 @@ const menu = (c) => {
   save(c, "", {});
   return sendButtons(c.phone,
     `Namaste${c.name ? ` ${c.name.split(" ")[0]}` : ""}! HomiqueGuide mein aapka swagat hai.\n\nMain property dhoondhne mein, ya aapki property free mein list karne mein madad kar sakta hoon. Neeche se chuniye, ya seedha likhiye, jaise: Nagpur 2BHK rent 15k\n\nAage badhne par hamari team aapko is number par contact kar sakti hai. Privacy: ${SITE()}/privacy-policy`,
-    [["list", "List my property"], ["find", "Find a property"], ["more", "Other services"]]);
+    [["list", "List my property"], ["find", "Find a property"], ["more", "Help aur services"]]);
 };
-const services = (c) => sendButtons(c.phone,
-  `Hamari free services:\n\nEMI aur doosre calculators:\n${SITE()}/calculators\n\nProperty papers ki jaanch:\n${SITE()}/document-check\n\nProperty advisor:\n${SITE()}/advisor\n\nSafe kharidari guide:\n${SITE()}/safety-guide\n\nTeam se baat karni hai to neeche dabaiye.`,
-  [["call", "Team se baat"], ["find", "Find a property"], ["list", "List my property"]]);
+const services = (c, note = "") => sendList(c.phone,
+  note + "Kis cheez mein madad chahiye? Neeche se chuniye, ya apna sawaal seedha likhiye, jaise:\n\n- 40 lakh loan ki EMI 20 saal\n- Pune mein 60 lakh ke ghar ka total kharcha\n- Baner area kaisa hai\n\nVoice note bhi bhej sakte hain.",
+  "Help chuniye", [...Object.entries(HELP).map(([id, h]) => [`h:${id}`, h.label]), ["call", "Team se baat"]]);
+const help = (c, id) => sendButtons(c.phone, HELP[id].body(), HELP[id].next);
 
 // ------------------------------------------------ find a property
 
@@ -182,10 +197,10 @@ function findMissing({ f, skip = [] }) {
 }
 const BHK_ROWS = (p, any) => [...[1, 2, 3, 4, 5].map((n) => [`${p}:${n}`, `${n} BHK`]), [`${p}:0`, "1 RK / Studio"], ...(any ? [[`${p}:any`, "Koi bhi"]] : [])];
 
-function askFind(c, again = false) {
+function askFind(c, again = false, note = "") {
   const k = findMissing(c.data);
   if (!k) return results(c);
-  const sorry = again ? "Yeh samajh nahi aaya.\n\n" : "";
+  const sorry = note ? `${note}\n\n` : again ? "Yeh samajh nahi aaya.\n\n" : "";
   if (k === "purpose") return sendButtons(c.phone, `${sorry}Aap kya dhoondh rahe hain?`, [["f:sale", "Kharidna hai"], ["f:rent", "Rent par chahiye"], ["f:project", "Naya project"]]);
   if (k === "city") {
     const cities = db.prepare("SELECT city, COUNT(*) n FROM properties WHERE status = 'Active' AND paused = 0 AND deleted_at IS NULL AND region = 'India' AND city <> '' GROUP BY city COLLATE NOCASE ORDER BY n DESC LIMIT 10").all();
@@ -206,9 +221,11 @@ async function results(c) {
   const r = await smartSearch(c.data.q || "", f, { limit: 5 });
   const wants = describe(r.filters) || c.data.q || "Property";
   lead(c, r.filters.purpose === "rent" ? "renting" : "buying", `WhatsApp par search: ${wants}. ${r.total} property mili.`, r.filters.maxPrice ? `${inr(r.filters.maxPrice)} tak` : "");
-  save(c, "found", { f: r.filters });
+  save(c, "found", { f: r.filters, shown: r.items.map(({ p }) => p.id) });
   if (!r.items.length) {
-    return sendButtons(c.phone, `${wants}: abhi aisi property live nahi hai.\n\nAapki zaroorat humne note kar li hai. Sab listings: ${SITE()}/properties`, [["find", "Nayi search"], ["call", "Team se baat"], ["menu", "Menu"]]);
+    const f2 = r.filters;
+    const cities = f2.city ? db.prepare("SELECT city, COUNT(*) n FROM properties WHERE status = 'Active' AND paused = 0 AND deleted_at IS NULL AND region = 'India' AND city <> '' AND (? = '' OR purpose = ?) GROUP BY city COLLATE NOCASE ORDER BY n DESC LIMIT 4").all(f2.purpose, f2.purpose).filter((x) => x.city.toLowerCase() !== f2.city.toLowerCase()) : [];
+    return sendButtons(c.phone, `${wants}: abhi aisi property live nahi hai.\n\nAapki zaroorat hamari team tak pahunch gayi hai.${cities.length ? ` Abhi in cities mein property hai: ${cities.map((x) => `${x.city} (${x.n})`).join(", ")}.` : ""}\n\nSab listings: ${SITE()}/properties`, [["find", "Nayi search"], ["call", "Team se baat"], ["menu", "Menu"]]);
   }
   const near = r.relaxed ? "Bilkul waisi nahi mili, par yeh milti julti hain:\n\n" : "";
   return sendList(c.phone,
@@ -254,7 +271,7 @@ async function understand(c, text, step) {
 {"want":"sell"|"find"|"cancel"|null,"purpose":"sale"|"rent"|null,"kind":${Object.keys(KINDS).map((x) => `"${x}"`).join("|")}|null,"bhk":number,"city":string,"locality":string,"price":rupees as a number,"size":number,"unit":"sqft"|"sqyd"|"sqm"|"acre","furnishing":"full"|"semi"|"unfurnished"|null,"answer":string|null}
 "want" only when they clearly start or stop something. "answer": only if they asked a question, one short sentence in Hinglish with Roman letters, using only these facts: listing is free; the team checks every listing before it goes live; buyers contact the owner directly; photos are sent in this chat; never pay before seeing a property. If the facts do not answer it, write that our team will help and they can write "menu".` },
     { role: "user", content: `We asked for: ${ASKED[step] || step}\nAlready known: ${known}\nMessage: ${text.slice(0, 500)}` },
-  ]);
+  ], { ms: 6000 });
   const j = r?.json;
   if (!j) return null;
   const n = (v, min, max) => (Number.isFinite(Number(v)) && v !== null && v !== "" && Number(v) >= min && Number(v) <= max ? Number(v) : undefined);
@@ -507,7 +524,9 @@ function press(c, id) {
   if (id === "find") return startFind(c);
   // A half-done upload is kept when "List my property" is tapped again.
   if (id === "list") return c.step === "list" ? askList(c) : startList(c);
-  if (id === "more") return services(c);
+  if (id === "more" || id === "help") return services(c);
+  if (k === "h" && Object.hasOwn(HELP, a)) return help(c, a);
+  if (id === "l:new-rent") return startList(c, { purpose: "rent" });
   if (id === "call") {
     lead(c, "buying", "WhatsApp par call back maanga.");
     return sendText(c.phone, "Theek hai, hamari team aapko is number par contact karegi. Kuch batana ho to yahin likh dijiye.");
@@ -567,6 +586,95 @@ function stop(c) {
   return sendButtons(c.phone, "Theek hai, band kar diya. Kabhi bhi dobara shuru kar sakte hain.", [["list", "List my property"], ["find", "Find a property"]]);
 }
 
+// ------------------------------------------------ thinking
+
+const listing = (c, n) => live(c.data.shown?.[Number(n) - 1] || "");
+// What the listing itself says; no phone number, no exact address.
+const details = (c) => (numbers) => (Array.isArray(numbers) ? numbers : []).slice(0, 3).map((n) => {
+  const p = listing(c, n);
+  if (!p) return { number: n, error: "Not in the last list" };
+  return { number: n, title: p.title, price: priceOf(p), negotiable: Boolean(p.price_negotiable), bhk: p.bhk, bathrooms: p.bathrooms, carpet_area: p.carpet_area, plot_area: p.plot_area, unit: p.area_unit, floor: p.floor_no, total_floors: p.total_floors, facing: p.facing, furnishing: p.furnishing, parking: { covered: p.covered_parking, open: p.open_parking }, deposit: p.deposit, maintenance: p.maintenance, possession: p.possession, ownership: p.ownership, available_from: p.available_from, tenants: p.preferred_tenants, amenities: JSON.parse(p.amenities || "[]"), listed_by: p.listed_by, rera: p.rera_number, trust_score: p.trust_score, price_check: p.price_label || "not enough data", description: p.description.slice(0, 900), note: "Empty means the listing does not say it: suggest asking the owner." };
+});
+function where(c) {
+  const d = c.data;
+  if (c.step === "list") return `uploading their property. Known: ${JSON.stringify(d.l)}. Photos: ${d.photos?.length || 0}. We are waiting for: ${ASKED[listMissing(d, getUserByPhone(c.phone))] || "photos, or name and email"}. If they ask something, answer it; the chat then repeats what is needed.`;
+  if (c.step === "find") return `searching. Known: ${JSON.stringify(d.f)}. Waiting for: ${ASKED[findMissing(d)] || "nothing"}.`;
+  if (c.step === "found") return `saw results for ${JSON.stringify(d.f)}. Last list: ${(d.shown || []).map((id, i) => `${i + 1}. ${live(id)?.title || "gone"} (${live(id) ? priceOf(live(id)) : ""})`).join("; ") || "empty"}.`;
+  return "nothing going on.";
+}
+const kindFields = (k) => (Object.hasOwn(KINDS, k || "") ? KINDS[k][1] : {});
+const num = (v, min, max) => (typeof v !== "boolean" && v !== null && v !== "" && Number(v) >= min && Number(v) <= max ? Number(v) : undefined);
+const only = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ""));
+const okLink = (t) => t.replace(/https?:\/\/[^\s)]+/g, (u) => (u.startsWith(SITE()) || u.startsWith(DASH()) ? u : "")).trim();
+
+// Lets the AI decide. Returns false when it cannot, so the rules go on.
+async function decide(c, text) {
+  if (count(c.phone, "wa_ai") > 40) return false;
+  const r = await think({ text, history: history(c.phone).slice(0, -1), state: where(c), details: details(c) });
+  if (!r) return false;
+  const a = r.args || {};
+  const base = r.step && only({ ...kindFields(a.kind), bhk: num(a.bhk, 0, 20), city: a.city && (parseQuery(a.city).city || placeName(a.city)), locality: a.locality && placeName(a.locality) });
+  if (r.step === "stop") return stop(c), true;
+  if (r.step === "call_team") {
+    lead(c, c.step === "list" ? "selling" : "buying", `Team se baat karni hai: ${cleanString(a.reason, 200)}`);
+    await sendButtons(c.phone, "Theek hai, maine aapki baat hamari team tak pahuncha di hai. Woh aapko isi number par contact karegi.", [["more", "Help aur services"], ["menu", "Menu"]]);
+    return true;
+  }
+  if (r.step === "find_property") {
+    const f = only({ ...base, purpose: ["sale", "rent", "project"].includes(a.purpose) ? a.purpose : undefined, maxPrice: num(a.max_price, 500, 1e11), minPrice: num(a.min_price, 500, 1e11) });
+    if (c.step === "list") return askList(c, false, "Pehle aapki property ka upload poora kar lete hain. Search ke liye \"menu\" likhiye."), true;
+    save(c, "find", { f, skip: [], q: "" });
+    await (f.city ? results(c) : askFind(c));
+    return true;
+  }
+  if (r.step === "show_property") {
+    const p = listing(c, a.number);
+    await (p ? show(c, p) : sendButtons(c.phone, "Yeh property list mein nahi mili. Nayi search karein?", [["find", "Nayi search"], ["menu", "Menu"]]));
+    return true;
+  }
+  if (r.step === "list_property") {
+    const l = only({ ...base, purpose: ["sale", "rent"].includes(a.purpose) ? a.purpose : undefined, price: num(a.price, 500, 1e11), furnishing: ["full", "semi", "unfurnished"].includes(a.furnishing) ? a.furnishing : undefined });
+    if (num(a.size, 1, 1e7)) Object.assign(l, { [areaKey({ category: l.category || c.data.l?.category })]: Number(a.size), areaUnit: UNIT_LABEL[a.unit] ? a.unit : "sqft" });
+    if (c.step !== "list") return await startList(c, l), true;
+    Object.assign(c.data.l, l);
+    return await askList(c), true;
+  }
+  const reply = okLink(r.text);
+  if (!reply) return false;
+  if (reply === UNSURE && c.step !== "list" && c.step !== "find") return await sendButtons(c.phone, reply, [["call", "Team se baat"], ["more", "Aur help"], ["find", "Find a property"]]), true;
+  if (c.step === "list") return await askList(c, false, reply), true;
+  if (c.step === "find") return await askFind(c, false, reply), true;
+  await sendButtons(c.phone, reply, c.step === "found" ? [["find", "Nayi search"], ["more", "Aur help"], ["call", "Team se baat"]] : [["find", "Find a property"], ["list", "List my property"], ["more", "Aur help"]]);
+  return true;
+}
+// Things that must always go the same way, with or without AI.
+const NTH = [/\b(pehl[aei]|pahl[aei]|first|1st)\b/, /\b(d[ou]+sr[aei]|second|2nd)\b/, /\b(t[ei]+sr[aei]|third|3rd)\b/];
+async function sure(c, text) {
+  const t = text.toLowerCase();
+  if (/(insaa?n|human|agent|team|customer care|executive|manager|kisi) .*(baat|call|connect|talk)|(talk|speak) to (a |an |someone|your|the )/.test(t)) return await press(c, "call"), true;
+  if (/(owner|malik|seller|dealer|builder).*(number|contact|phone|mobile)|(number|contact|phone|mobile).*(owner|malik|seller)/.test(t) && c.step !== "list") {
+    await sendButtons(c.phone, "Owner ka number main seedha nahi de sakta. Jo property pasand aaye use khol kar \"Interested\" dabaiye: hum owner ko aapki request bhej dete hain aur woh aapse baat karte hain.", [["find", "Find a property"], ["call", "Team se baat"]]);
+    return true;
+  }
+  const nth = c.step === "found" && t.split(/\s+/).length <= 4 && !/kya|kitn|hai\b/.test(t) ? NTH.findIndex((r) => r.test(t)) : -1;
+  const p = nth >= 0 && listing(c, nth + 1);
+  if (!p) return false;
+  await show(c, p);
+  return true;
+}
+// No AI right now: sums by rule, or the matching help text.
+async function plainAnswer(c, text) {
+  const t = text.toLowerCase();
+  if (/\bemi\b|kist|salary|income|stamp|registry|registration|kharcha/.test(t) && /\d/.test(t)) {
+    const r = (await byRules(text, {}))[0];
+    if (r?.blocks?.length) return await sendButtons(c.phone, `${Object.entries(r.blocks[0].rows).map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${r.text}`, [["find", "Find a property"], ["more", "Aur help"]]), true;
+  }
+  const id = helpFor(t);
+  if (!id) return false;
+  await help(c, id);
+  return true;
+}
+
 // ------------------------------------------------ incoming
 
 async function findText(c, text) {
@@ -575,17 +683,13 @@ async function findText(c, text) {
   const kind = kindOf(text);
   const f = Object.fromEntries(Object.entries({ ...got, ...(kind || {}) }).filter(([k, v]) => v !== "" && v != null && !["features", "sort"].includes(k)));
   if (!inFlow) {
+    // Anything but a plain full search is thought about first.
+    if (!(f.city && Object.keys(f).length > 1) && (await decide(c, text))) return;
     // "Nagpur 2BHK rent 15k" is a full request: answer it straight away.
     save(c, "find", { f, skip: [], q: text });
     if (f.city && Object.keys(f).length > 1) return results(c);
     if (Object.keys(f).length) return askFind(c);
-    save(c, "", {});
-    const ai = await understand(c, text, "start");
-    if (ai?.want === "sell") return startList(c, ai.l);
-    const g = ai ? toFind(ai) : {};
-    if (ai?.want === "find" || Object.keys(g).length) return startFind(c, g, Object.keys(g).length ? "" : text);
-    if (ai?.answer) return sendButtons(c.phone, ai.answer, [["find", "Find a property"], ["list", "List my property"], ["call", "Team se baat"]]);
-    return menu(c);
+    return history(from).some((h) => h.me) && text.split(/\s+/).length > 2 ? services(c, "Yeh main theek se samajh nahi paya. ") : menu(c);
   }
   const { data } = c;
   const step = findMissing(data);
@@ -616,6 +720,7 @@ async function answer(msg, from) {
     if (c.step === "list") return addPhoto(c, photo);
     return void later(from, () => sendButtons(from, "Photo mili. Kya aap property list karna chahte hain? Dabane ke baad photos dobara bhejni hongi.", [["list", "List my property"], ["find", "Find a property"]]));
   }
+  if (msg.type === "interactive") remember(from, msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title);
   if (msg.type === "interactive") return press(c, String(msg.interactive?.button_reply?.id || msg.interactive?.list_reply?.id || "").slice(0, 200));
   if (msg.type === "location" && c.step === "list" && Number.isFinite(msg.location?.latitude)) {
     Object.assign(c.data.l, { latitude: msg.location.latitude, longitude: msg.location.longitude });
@@ -634,8 +739,18 @@ async function answer(msg, from) {
     if (c.step === "list") dropPhotos(c);
     return menu(c);
   }
+  remember(from, text);
+  // A question is answered wherever the person is, then the chat goes on.
+  const isEmail = /@/.test(text);
+  if (!isEmail && (await sure(c, text))) return;
+  if (QUESTION.test(text) && !isEmail && ((await decide(c, text)) || (await plainAnswer(c, text)))) return;
   if (c.step === "list") return listText(c, text);
-  if (wantsToList(fixSpelling(text))) return startList(c, draftFromText(text));
+  if (wantsToList(fixSpelling(text))) {
+    // A long first message often names the area or colony: the AI reads that too.
+    const l = draftFromText(text);
+    if (text.split(/\s+/).length > 5 && !l.locality) for (const [k, v] of Object.entries((await understand(c, text, "start"))?.l || {})) l[k] ??= v;
+    return startList(c, l);
+  }
   return findText(c, text);
 }
 

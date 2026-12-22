@@ -15,7 +15,7 @@ export const PROVIDERS = {
     models: list("GEMINI_MODEL", "gemini-3.5-flash-lite,gemini-3.8-flash"), embed: env("GEMINI_EMBED_MODEL") || "gemini-embedding-001",
   },
   groq: () => env("GROQ_API_KEY") && {
-    url: "https://api.groq.com/openai/v1", key: env("GROQ_API_KEY"), models: list("GROQ_MODEL", "openai/gpt-oss-20b"), whisper: env("GROQ_WHISPER_MODEL") || "whisper-large-v3-turbo",
+    url: "https://api.groq.com/openai/v1", key: env("GROQ_API_KEY"), models: list("GROQ_MODEL", "openai/gpt-oss-120b,openai/gpt-oss-20b"), whisper: env("GROQ_WHISPER_MODEL") || "whisper-large-v3-turbo",
   },
   openrouter: () => env("OPENROUTER_API_KEY") && {
     url: "https://openrouter.ai/api/v1", key: env("OPENROUTER_API_KEY"),
@@ -36,18 +36,18 @@ async function post(p, path, body, ms) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(ms),
   });
-  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status, retry: Number(r.headers.get("retry-after")) || 0 });
   return r.json();
 }
 
-export async function chatCall(p, model, { messages, maxTokens, json, tools }) {
+export async function chatCall(p, model, { messages, maxTokens, json, tools, ms }) {
   const out = await post(p, "/chat/completions", {
     // gpt-oss thinks first and that counts as output: keep it short and leave room for it.
     model, messages, max_tokens: maxTokens + (model.includes("gpt-oss") ? 500 : 0), temperature: 0.3,
     ...(model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
     ...(json ? { response_format: { type: "json_object" } } : {}),
     ...(tools ? { tools, tool_choice: "auto" } : {}),
-  }, p.slow ? 90_000 : 20_000);
+  }, p.slow ? 90_000 : ms || 20_000);
   const m = out.choices?.[0]?.message;
   if (!m || (!m.content && !m.tool_calls?.length)) throw new Error("Empty answer");
   return { message: m, tokens: out.usage?.total_tokens || 0 };

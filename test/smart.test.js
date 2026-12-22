@@ -575,6 +575,64 @@ test("WhatsApp bot: spelling mistakes, AI reading and wrong photos", async () =>
   assert.match(p.review_flags, /ai_photo/, "staff see the doubt");
 });
 
+test("WhatsApp bot: thinks, remembers, uses real figures, and help works without AI", async () => {
+  const owner = await signup("owner");
+  const p = await liveListing(owner, { price: 6100000, city: "Nagpur", locality: "Manish Nagar", purpose: "sale" });
+  const from = "919822200004";
+  const say = chat(from, "Kiran");
+  const last = async (...m) => (await say(...m)).at(-1);
+  reply = () => new Response("{}", { status: 200 });
+  // No AI: sums and help still answer.
+  assert.match(bodyOf(await last("40 lakh loan ki emi kitni hogi 20 saal")), /Monthly EMI/);
+  assert.match(bodyOf(await last("rera kaise check kare?")), /RERA/);
+  const more = await last("#more");
+  checkSizes([more]);
+  assert.equal(idsOf(more).length, 10);
+  for (const id of idsOf(more).filter((x) => x.startsWith("h:"))) {
+    const h = await last("#" + id);
+    assert.ok(bodyOf(h).length < 1000 && !bodyOf(h).endsWith("..."), id);
+    checkSizes([h]);
+  }
+  assert.match(bodyOf(await last("owner ka number do")), /Interested/);
+  assert.match(bodyOf(await last("mujhe insaan se baat karni hai")), /team/i);
+  // With AI: tool calls become steps.
+  process.env.GEMINI_API_KEY = "a";
+  const tool = (name, args) => new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name, arguments: JSON.stringify(args) } }] } }] }));
+  let next = [], asked = [];
+  reply = (u, o) => {
+    if (!u.includes("chat/completions")) return u.includes("generativelanguage") ? new Response("{}", { status: 500 }) : new Response("{}", { status: 200 });
+    asked.push(String(o.body));
+    return next.shift() || new Response("{}", { status: 500 });
+  };
+  next = [tool("find_property", { city: "Nagpur", kind: "flat", purpose: "sale", max_price: 7000000 })];
+  assert.ok(idsOf(await last("bhai nagpur side me family ke liye kuch accha batao na")).includes("x:" + p.id));
+  next = [tool("property_details", { numbers: [1] }), says("Listing mein covered parking nahi likhi. Owner se poochh lijiye. https://evil.example/x")];
+  const answer = bodyOf(await last("pehle wale me parking hai kya?"));
+  assert.match(answer, /Owner se/);
+  assert.ok(!answer.includes("evil"), "only our own links");
+  assert.ok(asked.at(-1).includes("family ke liye kuch accha"), "earlier lines are remembered");
+  assert.ok(!asked.join().includes(owner.phone), "the owner's number never goes to the AI");
+  const { problem } = await import("../src/lib/waBrain.js");
+  assert.equal(problem("EMI lagbhag ₹34,713 hogi, 8.5% par", '{"Monthly EMI":"₹34,713","Rate":"8.5% a year"}'), "");
+  assert.equal(problem("80,000 income par ₹46.09 lakh", "80 hazar salary, ₹46.09 lakh"), "");
+  assert.ok(problem("Stamp duty 5% hoti hai", "Stamp duty depends on the state"));
+  for (const t of ["Property kuch minutes mein live hogi", "hum aapko zaroor update karenge", "naya ghar aate hi bata denge"]) assert.ok(problem(t, ""), t);
+  assert.equal(problem("Main aapki madad kar sakta hoon. Listing free hai.", ""), "");
+  next = [says("Stamp duty wahan 3% hai."), says("Stamp duty 4% hai.")];
+  assert.match(bodyOf(await last("assam me stamp duty kitni hai")), /andaaza nahi/, "a made-up rate is never sent");
+  next = [tool("show_property", { number: 1 })];
+  assert.match(bodyOf(await last("pehla wala dikhao na kaisa hai")), new RegExp(p.slug));
+  next = [tool("call_team", { reason: "Loan mein madad chahiye" })];
+  await say("aapki service se dikkat hai, support chahiye, kya karu");
+  assert.match(db.prepare("SELECT message FROM leads WHERE phone = ? AND property_id IS NULL").get("+" + from).message, /Loan mein madad|baat/);
+  // A question in the middle of an upload is answered and the upload goes on.
+  await say("#list", "#l:sale", "#lk:flat");
+  next = [says("Haan, listing bilkul free hai.")];
+  const mid = await last("iska paisa lagega kya?");
+  assert.match(bodyOf(mid), /free hai[^]*BHK/);
+  assert.ok(idsOf(mid).includes("lb:2"));
+});
+
 test("packages: no price means contact us, UTR once, featured until the end, missed target is a refund", async () => {
   const c = await signup("owner");
   const buyer = await signup("buyer");

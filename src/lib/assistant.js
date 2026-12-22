@@ -69,8 +69,9 @@ const IMPL = {
     const region = regionForCity(getConfig("stamp_duty"), city);
     if (!P || !region) return { data: { error: "Price and a covered city are needed", cities: getConfig("stamp_duty").regions.map((x) => x.label) }, blocks: [], text: "Price aur city batayein, jaise “Pune mein 60 lakh ke ghar ka total kharcha”." };
     const t = totalCost({ price: P, region, buyer: ["male", "female", "joint"].includes(buyer) ? buyer : "male", underConstruction: Boolean(uc) });
-    const rows = { Price: inr(P), "Stamp duty": inr(t.stamp.duty + t.stamp.surcharge + t.stamp.extra), Registration: inr(t.stamp.registration), ...(uc ? { GST: inr(t.gst) } : {}), Total: inr(t.total) };
-    return { data: { ...rows, region: region.label, note: "Estimate. Check the rate with the sub-registrar." }, blocks: [{ type: "facts", title: `Total cost, ${region.label}`, rows, link: "/calculators/total-cost" }], text: `Kul kharcha lagbhag ${inr(t.total)}. Stamp duty ka rate estimate hai, sub-registrar se confirm karein.` };
+    const duty = t.stamp.duty + t.stamp.surcharge + t.stamp.extra;
+    const rows = { Price: inr(P), "Stamp duty": inr(duty), Registration: inr(t.stamp.registration), ...(uc ? { GST: inr(t.gst) } : {}), Total: inr(t.total) };
+    return { data: { ...rows, stampDutyPercent: `${+((duty / P) * 100).toFixed(2)}%`, registrationPercent: `${region.registration}%`, region: region.label, note: "Estimate. Check the rate with the sub-registrar." }, blocks: [{ type: "facts", title: `Total cost, ${region.label}`, rows, link: "/calculators/total-cost" }], text: `Kul kharcha lagbhag ${inr(t.total)}. Stamp duty ka rate estimate hai, sub-registrar se confirm karein.` };
   },
   loan_eligibility({ monthly_income: inc, existing_emi: ex, years }) {
     const e = loanEligibility({ income: n(inc, 0, 1e9, 0), existingEmi: n(ex, 0, 1e9, 0), rate: rate(), years: n(years, 1, 30, 20) });
@@ -94,6 +95,7 @@ const IMPL = {
   },
 };
 
+export const callTool = (name, args) => call(name, args);
 async function call(name, args) {
   try {
     return IMPL[name] ? await IMPL[name](args || {}) : { data: { error: "Unknown tool" }, blocks: [], text: "" };
@@ -104,7 +106,7 @@ async function call(name, args) {
 }
 
 // Rules used when no AI is available. ctx.slugs are the homes shown last.
-async function byRules(text, ctx) {
+export async function byRules(text, ctx) {
   const t = text.toLowerCase();
   const f = parseQuery(text);
   const slugs = ctx.slugs || [];

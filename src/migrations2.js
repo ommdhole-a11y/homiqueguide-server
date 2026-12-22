@@ -147,4 +147,11 @@ export const PLATFORM_AI_MIGRATIONS = (addColumn) => [
       addColumn(db, "wa_contacts", "state_at", "TEXT NOT NULL DEFAULT ''");
     },
   },
+  {
+    // The last few lines of each WhatsApp chat, so "the second one" makes sense.
+    id: "015_whatsapp_memory",
+    up(db) {
+      addColumn(db, "wa_contacts", "chat", "TEXT NOT NULL DEFAULT '[]'");
+    },
+  },
 ];
