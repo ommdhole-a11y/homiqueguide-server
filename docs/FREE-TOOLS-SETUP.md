@@ -2,7 +2,9 @@
 
 Everything runs with no key at all: search, assistant and checks then use plain
 rules. Each key below switches on one more part. Put keys only in the server's
-`.env` on the VPS, never in Git or chat, and restart the API afterwards.
+`/root/homiqueguide-api-extra.env` on the VPS, never in Git or chat, then run
+`bash /root/homiqueguide-deploy.sh api`. Do not edit the app's own `.env`: every
+deploy writes it again and would drop your keys.
 Limits and prices were read on 22 December 2026 and change often.
 
 ## 1. Do first
