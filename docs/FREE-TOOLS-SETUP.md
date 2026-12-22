@@ -7,6 +7,12 @@ rules. Each key below switches on one more part. Put keys only in the server's
 deploy writes it again and would drop your keys.
 Limits and prices were read on 22 December 2026 and change often.
 
+**Easiest way:** run `/root/hq-setup.sh` on the VPS. It asks for each key
+(hidden), tests it with the provider, saves it and starts the API again.
+
+SMS OTP is off on the live site, so members can verify a phone number only after
+WhatsApp is set up (section 3) or a paid SMS provider is added.
+
 ## 1. Do first
 
 | Step | Why |
