@@ -56,6 +56,19 @@ export function nearestCity(lat, lon, max = 80) {
   return hit;
 }
 
+// An IP address places people in the wrong small town easily, so a small town
+// becomes the closest big city around it. A shared location stays exact.
+export function bigCityNear(c, max = 120) {
+  if (!c || c.pop >= 3e5) return c;
+  let hit = c;
+  let best = max;
+  for (const x of CITIES) {
+    const d = x.pop >= 3e5 ? km(c.lat, c.lon, x.lat, x.lon) : Infinity;
+    if (d < best) (best = d), (hit = x);
+  }
+  return hit;
+}
+
 // ------------------------------------------------ areas and PIN codes
 
 let lines = null;

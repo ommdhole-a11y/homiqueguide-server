@@ -3,7 +3,7 @@
 import { Router } from "express";
 import db from "../db.js";
 import { rateLimit, clientIp, isTrustedServer } from "../lib/security.js";
-import { CITIES, STATES, cityBySlug, cityOfIp, findCity, nearestCity, placeSlug, searchAreas, searchCities } from "../lib/geo.js";
+import { CITIES, STATES, cityBySlug, bigCityNear, cityOfIp, findCity, nearestCity, placeSlug, searchAreas, searchCities } from "../lib/geo.js";
 import { approvalsFor } from "../lib/approvals.js";
 import { nearby } from "../lib/nearby.js";
 
@@ -51,7 +51,7 @@ router.get("/india/places/approvals", (req, res) => res.json({ data: approvalsFo
 router.get("/india/places/where", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const at = point(req.query);
-  const c = at ? nearestCity(at.lat, at.lon) : cityOfIp(clientIp(req));
+  const c = at ? nearestCity(at.lat, at.lon) : bigCityNear(cityOfIp(clientIp(req)));
   res.json({ data: view(c) || null });
 });
 

@@ -774,6 +774,9 @@ test("cities, areas, approvals by city and the visitor's place", async () => {
   assert.ok(a.options.some((o) => o.id === "nmrda"));
   assert.ok(!(await get("/india/places/approvals?city=Bhopal")).options.some((o) => o.id === "nmrda"));
   assert.equal((await get("/india/places/where?lat=21.15&lon=79.05")).slug, "nagpur");
+  const { bigCityNear, cityBySlug } = await import("../src/lib/geo.js");
+  assert.equal(bigCityNear(cityBySlug("pandhurna")).slug, "nagpur");
+  assert.equal(bigCityNear(cityBySlug("bhopal")).slug, "bhopal");
   assert.equal(await get("/india/places/where"), null); // a local address has no city
   assert.equal((await c.call("GET", "/api/public/india/nearby")).status, 400);
 });
