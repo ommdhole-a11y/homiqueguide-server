@@ -5,6 +5,8 @@ import { createApp } from "./app.js";
 import { optimizeUploads } from "./optimizeUploads.js";
 import { runReminders } from "./lib/notify.js";
 import { tick as runJobs } from "./lib/jobs.js";
+import { runWhatsApp } from "./lib/waCampaign.js";
+import { remindUploads } from "./lib/waBot.js";
 
 if (process.env.NODE_ENV === "production" && (process.env.JWT_SECRET || "").length < 32) {
   console.error("JWT_SECRET must be at least 32 characters in production.");
@@ -35,4 +37,9 @@ createApp().listen(port, () => {
   // Alerts, prices, trust scores, reports, backups (lib/jobs.js).
   setInterval(runJobs, 5 * 60_000).unref();
   setTimeout(runJobs, 20_000).unref();
+  // Messages we start on WhatsApp (lib/waCampaign.js).
+  setInterval(() => {
+    runWhatsApp();
+    remindUploads().catch((e) => console.error("WhatsApp reminder failed:", e.message));
+  }, 60_000).unref();
 });

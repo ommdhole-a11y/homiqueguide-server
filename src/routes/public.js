@@ -10,6 +10,7 @@ import { normalizeEmail, normalizePhone, cleanString } from "../lib/validate.js"
 import { loadAccount, requireAccount } from "../lib/accounts.js";
 import { createListingLead } from "../lib/leads.js";
 import { listingContact } from "../lib/listingContact.js";
+import { optedIn, sawProperty } from "../lib/waCampaign.js";
 import { shareImage } from "../lib/shareImage.js";
 import { notify } from "../lib/notify.js";
 import { refreshListing } from "../lib/trust/index.js";
@@ -238,13 +239,15 @@ router.get("/:region/properties/:slug/share.jpg", requireRegion, async (req, res
 });
 
 // Counts one view per visitor per listing per day (no cookies, hashed IP+UA).
-router.post("/:region/properties/:slug/view", requireRegion, limitView, (req, res) => {
+router.post("/:region/properties/:slug/view", requireRegion, limitView, loadAccount, (req, res) => {
   const property = liveListing(req.region, req.params.slug);
   if (!property) return res.status(204).end();
   const day = new Date().toISOString().slice(0, 10);
   const visitor = crypto.createHash("sha256").update(`${clientIp(req)}|${userAgent(req)}|${day}`).digest("hex").slice(0, 32);
   const r = db.prepare("INSERT OR IGNORE INTO property_views (property_id, day, visitor_hash) VALUES (?, ?, ?)").run(property.id, day, visitor);
   if (r.changes) db.prepare("UPDATE properties SET views = views + 1 WHERE id = ?").run(property.id);
+  // Only for members who asked for WhatsApp updates: used to suggest homes nearby.
+  if (req.region === "India" && optedIn(req.account?.phone) && ![property.owner_user_id, property.created_by].includes(req.account.id)) sawProperty(req.account.id, property.id);
   res.status(204).end();
 });
 

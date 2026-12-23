@@ -161,4 +161,39 @@ export const PLATFORM_AI_MIGRATIONS = (addColumn) => [
       addColumn(db, "wa_contacts", "human_until", "TEXT NOT NULL DEFAULT ''");
     },
   },
+  {
+    // Messages we start on WhatsApp (lib/waCampaign.js).
+    id: "017_whatsapp_messages",
+    up(db) {
+      db.exec(`
+        CREATE TABLE wa_optin (
+          phone TEXT PRIMARY KEY, user_id TEXT, name TEXT NOT NULL DEFAULT '', source TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '', opted_at TEXT NOT NULL, opted_out_at TEXT
+        );
+        CREATE TABLE wa_campaigns (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, template TEXT NOT NULL, consent_note TEXT NOT NULL,
+          created_by TEXT, created_at TEXT NOT NULL
+        );
+        CREATE TABLE wa_outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, rank INTEGER NOT NULL, phone TEXT NOT NULL, ref TEXT NOT NULL,
+          template TEXT NOT NULL, params TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', campaign_id TEXT,
+          status TEXT NOT NULL DEFAULT 'queued', error TEXT NOT NULL DEFAULT '', wamid TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL, expires_at TEXT NOT NULL, sent_at TEXT,
+          UNIQUE (kind, phone, ref)
+        );
+        CREATE INDEX idx_wa_outbox_queue ON wa_outbox (status, rank, id);
+        CREATE INDEX idx_wa_outbox_phone ON wa_outbox (phone, sent_at);
+        CREATE INDEX idx_wa_outbox_wamid ON wa_outbox (wamid);
+        CREATE INDEX idx_wa_outbox_campaign ON wa_outbox (campaign_id, status);
+        CREATE TABLE user_views (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+          last_at TEXT NOT NULL, PRIMARY KEY (user_id, property_id)
+        );
+        CREATE TABLE package_intents (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, plan_code TEXT NOT NULL REFERENCES plans(code) ON DELETE CASCADE,
+          opened_at TEXT NOT NULL, PRIMARY KEY (user_id, plan_code)
+        );
+      `);
+    },
+  },
 ];

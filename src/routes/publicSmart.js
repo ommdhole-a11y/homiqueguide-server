@@ -18,6 +18,7 @@ import { run, takeDaily, aiAvailable } from "../lib/ai/router.js";
 import { mapPlan } from "../lib/plans.js";
 import { waReady, validSignature } from "../lib/whatsapp.js";
 import { handleMessage, humanReplied } from "../lib/waBot.js";
+import { onStatus } from "../lib/waCampaign.js";
 import { inr } from "../lib/alerts.js";
 
 const router = Router();
@@ -137,6 +138,7 @@ router.post("/whatsapp", (req, res) => {
   // Other numbers of the same Meta app are not ours to answer.
   const changes = (req.body?.entry || []).flatMap((e) => e.changes || []).filter((c) => !c.value?.metadata?.phone_number_id || String(c.value.metadata.phone_number_id) === process.env.WA_PHONE_ID.trim());
   for (const c of changes) for (const m of c.value?.message_echoes || []) humanReplied(m.to);
+  for (const c of changes) for (const s of c.value?.statuses || []) onStatus(s);
   for (const c of changes) for (const m of c.value?.messages || []) handleMessage(m, c.value.contacts?.find((p) => p.wa_id === m.from)?.profile?.name).catch((err) => console.error("WhatsApp message failed:", err.message));
 });
 

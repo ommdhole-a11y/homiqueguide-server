@@ -41,6 +41,7 @@ export function mapAccount(user) {
     name: user.name,
     email: user.email,
     phone: user.phone || "",
+    whatsappUpdates: Boolean(user.phone && db.prepare("SELECT 1 FROM wa_optin WHERE phone = ? AND opted_out_at IS NULL").get(user.phone)),
     emailVerified: Boolean(user.email_verified),
     phoneVerified: Boolean(user.phone_verified),
     hasPassword: Boolean(user.password_hash),

@@ -20,6 +20,7 @@ import adminRoutes from "./routes/admin.js";
 import adminListingRoutes from "./routes/adminListings.js";
 import publicSmartRoutes from "./routes/publicSmart.js";
 import adminSmartRoutes from "./routes/adminSmart.js";
+import adminWhatsappRoutes from "./routes/adminWhatsapp.js";
 import { securityHeaders, rateLimit, isProduction, isTrustedServer } from "./lib/security.js";
 
 export function createApp() {
@@ -73,6 +74,7 @@ export function createApp() {
   app.use("/api/uploads", uploadRoutes);
   app.use("/api/app", appRoutes);
   app.use("/api/admin/listings", adminListingRoutes);
+  app.use("/api/admin/whatsapp", adminWhatsappRoutes);
   app.use("/api/admin", adminSmartRoutes);
   app.use("/api/admin", adminRoutes);
 

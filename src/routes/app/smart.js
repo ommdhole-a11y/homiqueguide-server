@@ -16,7 +16,8 @@ import { saveSearch, tipsFor, inr } from "../../lib/alerts.js";
 import { loadBrochure } from "../../lib/brochure.js";
 import { startPhoneCheck, waReady } from "../../lib/whatsapp.js";
 import { mapPlan, audiencesOf, activeSubs, featuredAllowance, hasEntitlement, visitsDone } from "../../lib/plans.js";
-import { revokeAllSessions, clearSessionCookie } from "../../lib/accounts.js";
+import { optIn, optOut, openedPackage, forget } from "../../lib/waCampaign.js";
+import { mapAccount, revokeAllSessions, clearSessionCookie } from "../../lib/accounts.js";
 import { fail, notFound, str, text, isoOrNull } from "./helpers.js";
 
 const router = Router();
@@ -242,6 +243,21 @@ router.get("/packages", sellerOnly, (req, res) => {
   const used = db.prepare("SELECT COUNT(*) n FROM properties WHERE (owner_user_id = @me OR created_by = @me) AND featured_until > @now AND deleted_at IS NULL").get({ me: req.account.id, now }).n;
   res.json({ data: { plans, subscriptions: subs, featured: { allowed: featuredAllowance(req.account.id), used }, upi: process.env.UPI_ID ? { id: process.env.UPI_ID, name: process.env.UPI_NAME || "HomiqueGuide" } : null } });
 });
+// Opened the payment step (or "Contact us"). Not finished within an hour: one WhatsApp reminder.
+router.post("/packages/:code/open", sellerOnly, (req, res) => {
+  const p = db.prepare("SELECT code, audience FROM plans WHERE code = ? AND active = 1").get(req.params.code);
+  if (!p || !req.audiences.includes(p.audience)) return notFound(res, "Package");
+  openedPackage(req.account.id, p.code);
+  res.json({ success: true });
+});
+router.put("/whatsapp-updates", (req, res) => {
+  const u = req.account;
+  if (!u.phone) return fail(res, 400, "Add your mobile number first.");
+  if (req.body?.on === true) optIn(u.phone, { userId: u.id, name: u.name, source: "dashboard" });
+  else optOut(u.phone);
+  audit(req, "account.whatsapp_updates", { meta: { on: req.body?.on === true } });
+  res.json({ data: mapAccount(u) });
+});
 // The seller pays by UPI outside the site and types the reference; staff check
 // it against the bank before the package starts.
 router.post("/packages/:code/pay", sellerOnly, (req, res) => {
@@ -302,6 +318,7 @@ router.post("/delete-my-data", rateLimit({ name: "delete-data", limit: 5, window
     db.prepare("UPDATE lead_activities SET body = '' WHERE actor_id = ?").run(u.id);
     db.prepare("UPDATE site_visits SET status = CASE WHEN status = 'scheduled' THEN 'cancelled' ELSE status END, buyer_user_id = NULL WHERE buyer_user_id = ?").run(u.id);
     db.prepare("UPDATE properties SET deleted_at = datetime('now'), status = 'Draft', contact_name = '', contact_phone = '', whatsapp_phone = '', address = '', latitude = NULL, longitude = NULL WHERE owner_user_id = ?").run(u.id);
+    forget(u.phone, u.id);
     if (u.phone) {
       db.prepare("DELETE FROM wa_contacts WHERE phone = ?").run(u.phone);
       const bot = "SELECT id FROM leads WHERE phone = ? AND source = 'whatsapp_bot'";

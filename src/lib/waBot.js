@@ -21,6 +21,7 @@ import * as wa from "./whatsapp.js";
 import { think, QUESTION, UNSURE } from "./waBrain.js";
 import { byRules } from "./assistant.js";
 import { HELP, helpFor } from "./waKnowledge.js";
+import { optIn, optOut, STOP_LABEL } from "./waCampaign.js";
 
 const FLOW_MS = 24 * 3600_000;
 const DAY_MESSAGES = 100;
@@ -142,6 +143,19 @@ export function cleanFlows() {
   for (const r of old) {
     dropPhotos({ data: JSON.parse(r.data) });
     db.prepare("UPDATE wa_contacts SET step = '', data = '{}' WHERE phone = ?").run(r.phone);
+  }
+}
+
+// An upload left half way in the chat: one reminder while the free reply window is open.
+export async function remindUploads(now = Date.now()) {
+  const hour = new Date(now + 5.5 * 3600_000).getUTCHours();
+  if (hour < 9 || hour >= 20 || waSent() >= waLimits().soft) return;
+  const at = (h) => new Date(now - h * 3600_000).toISOString();
+  for (const r of db.prepare("SELECT * FROM wa_contacts WHERE step = 'list' AND state_at < ? AND state_at > ? AND last_in_at > ? AND human_until < ?").all(at(2), at(22), at(23), at(0))) {
+    const data = JSON.parse(r.data);
+    if (data.reminded) continue;
+    db.prepare("UPDATE wa_contacts SET data = ? WHERE phone = ?").run(JSON.stringify({ ...data, reminded: true }), r.phone);
+    await sendButtons(r.phone, "Aapki property ki listing aadhi reh gayi hai. Jo aapne bataya tha woh save hai, bas thoda sa baaki hai.\n\nJahan chhoda tha wahin se poora karein?", [["list", "Haan, poora karein"], ["cancel", "Rehne do"]]);
   }
 }
 
@@ -785,6 +799,16 @@ export async function handleMessage(msg, name = "") {
   const code = /VERIFY-(\d{6})\b/i.exec(msg.text?.body || "");
   if (code) return void finishPhoneCheck(from, code[1]); // no reply: the website shows the result
   if (["reaction", "unsupported", "system"].includes(msg.type)) return;
+  const words = (msg.button?.text || msg.text?.body || "").trim();
+  // "STOP" always ends our own messages; inside a flow it also ends the flow.
+  if (words === STOP_LABEL || /^(stop|unsubscribe|updates (band|off)( karo)?)\W*$/i.test(words)) {
+    optOut(from);
+    if (!load(from).step) return void (await sendText(from, "Theek hai, ab hum apni taraf se koi update nahi bhejenge. Dobara chahiye to \"updates on\" likhiye. Property ke baare mein kabhi bhi yahan pooch sakte hain."));
+  }
+  if (/^updates? (on|chalu)( karo)?\W*$/i.test(words)) {
+    optIn(from, { userId: getUserByPhone(from)?.id || null, name, source: "whatsapp" });
+    return void (await sendText(from, "Updates on ho gaye. HomiqueGuide aapko nayi property aur kaam ki jaankari bhejega. Band karne ke liye kabhi bhi STOP likhiye."));
+  }
   if (humanTalking(msg, from)) return;
   const today = msg.type === "image" ? 1 : count(from, "wa");
   if (today > DAY_MESSAGES) return void (today === DAY_MESSAGES + 1 && (await sendText(from, `Aaj ke liye bahut messages ho gaye. Kal phir baat karte hain, ya website dekhiye: ${SITE()}`)));

@@ -33,7 +33,7 @@ const JOBS = {
     ["brokers", () => db.prepare("SELECT DISTINCT owner_user_id AS id FROM properties WHERE owner_user_id IS NOT NULL").all().forEach((u) => checkBroker(u.id))],
     ["lead scores", scoreLeads], ["stale listings", staleListings], ["embeddings", () => embedListings(200)], ["localities", () => refreshAmenities()], ["summaries", () => refreshSummaries()],
     ["whatsapp chats", cleanFlows],
-    ["cleanup", () => db.exec("DELETE FROM ai_cache WHERE created_at < datetime('now','-30 days'); DELETE FROM usage_limits WHERE day < date('now','-7 days'); DELETE FROM wa_messages WHERE created_at < datetime('now','-7 days'); DELETE FROM visit_slots WHERE visit_id IS NULL AND starts_at < datetime('now','-1 day');")],
+    ["cleanup", () => db.exec("DELETE FROM ai_cache WHERE created_at < datetime('now','-30 days'); DELETE FROM usage_limits WHERE day < date('now','-7 days'); DELETE FROM wa_messages WHERE created_at < datetime('now','-7 days'); DELETE FROM visit_slots WHERE visit_id IS NULL AND starts_at < datetime('now','-1 day'); DELETE FROM user_views WHERE last_at < date('now','-30 days'); DELETE FROM package_intents WHERE opened_at < date('now','-30 days');")],
   ],
   weekly: [["owner reports", weeklyReports]],
 };

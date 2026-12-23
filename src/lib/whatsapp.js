@@ -44,6 +44,35 @@ async function send(to, content) {
   }
 }
 
+// A Graph API call about our account. body: sent as a POST. Throws Meta's own message.
+export async function graphCall(path, body) {
+  const r = await fetch(graph(path), {
+    method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${env("WA_TOKEN")}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20_000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(String(j.error?.error_user_msg || j.error?.message || `HTTP ${r.status}`).slice(0, 300)), { code: j.error?.code });
+  return j;
+}
+
+// A paid, approved template: the only thing WhatsApp allows outside a chat the
+// person opened. Not part of the free replies. Returns { id } or { error, code }.
+export async function sendTemplate(to, name, params, url = "") {
+  const text = (t) => ({ type: "text", text: t });
+  try {
+    const j = await graphCall(`${env("WA_PHONE_ID")}/messages`, {
+      messaging_product: "whatsapp", to: to.replace("+", ""), type: "template",
+      template: {
+        name, language: { code: "en" },
+        components: [...(params.length ? [{ type: "body", parameters: params.map(text) }] : []), ...(url ? [{ type: "button", sub_type: "url", index: "0", parameters: [text(url)] }] : [])],
+      },
+    });
+    return j.messages?.[0]?.id ? { id: j.messages[0].id } : { error: "No answer from WhatsApp" };
+  } catch (e) {
+    return { error: e.message.slice(0, 200), code: e.code };
+  }
+}
+
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 export const sendText = (to, body) => send(to, { type: "text", text: { body: body.slice(0, 4000), preview_url: false } });
 // Up to three buttons: [[id, label]]. image: a public JPEG shown on top.

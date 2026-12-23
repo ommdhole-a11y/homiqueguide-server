@@ -50,6 +50,7 @@ import {
   signupPhoneTicket,
   checkSignupPhoneTicket,
 } from "../lib/accounts.js";
+import { optIn, optedIn, forget, welcomeWhatsApp } from "../lib/waCampaign.js";
 import { smsConfigured, smsIsDevMode, sendOtpSms } from "../services/sms.js";
 import { emailConfigured, emailIsDevMode, sendPasswordResetEmail, sendWelcomeEmail, sendOtpEmail } from "../services/email.js";
 
@@ -280,6 +281,10 @@ router.post("/register", limitRegister, async (req, res) => {
     throw e;
   }
   audit(req, "account.registered", { actorId: user.id, entity: "user", entityId: user.id, meta: { accountType } });
+  if (b.whatsappUpdates === true) {
+    optIn(phone, { userId: user.id, name, source: "signup" });
+    welcomeWhatsApp(user);
+  }
   createSession(req, res, user.id, Boolean(b.remember));
   const account = mapAccount(user);
   res.status(201).json({ data: account });
@@ -429,7 +434,8 @@ router.post("/me/phone", requireAccount, limitAuth, (req, res) => {
   const u = req.account;
   const phone = normalizePhone(req.body?.phone);
   if (!phone) return fail(res, 400, "Enter a valid 10-digit mobile number.", { fields: { phone: "Enter a valid 10-digit mobile number." } });
-  if (phone === u.phone) return res.json({ data: mapAccount(u) });
+  const agreed = () => req.body?.whatsappUpdates === true && !optedIn(phone) && optIn(phone, { userId: u.id, name: u.name, source: "signup" });
+  if (phone === u.phone) return agreed(), res.json({ data: mapAccount(u) });
   const taken = getUserByPhone(phone);
   if (taken && taken.id !== u.id) {
     return fail(res, 409, "This mobile number is already used by another account.", { fields: { phone: "Already registered." } });
@@ -441,6 +447,9 @@ router.post("/me/phone", requireAccount, limitAuth, (req, res) => {
     throw e;
   }
   audit(req, "account.phone_updated", { meta: { phone: maskPhone(phone), added: !u.phone } });
+  forget(u.phone); // the old number's consent does not move to the new one
+  agreed();
+  if (!u.phone) welcomeWhatsApp(getUserById(u.id));
   res.json({ data: mapAccount(getUserById(u.id)) });
 });
 
