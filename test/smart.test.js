@@ -13,7 +13,7 @@ process.env.JWT_SECRET = "test-secret-that-is-long-enough-for-checks-123456";
 process.env.SMS_PROVIDER = "console";
 process.env.NODE_ENV = "test";
 for (const k of ["GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CF_ACCOUNT_ID", "OLLAMA_URL"]) delete process.env[k];
-Object.assign(process.env, { WA_PHONE_ID: "1", WA_TOKEN: "t", WA_APP_SECRET: "app-secret", WA_VERIFY_TOKEN: "verify-me", WA_NUMBER: "919000000000", WA_PHOTO_WAIT_MS: "60" });
+Object.assign(process.env, { WA_PHONE_ID: "1", WA_TOKEN: "t", WA_APP_SECRET: "app-secret", WA_VERIFY_TOKEN: "verify-me", WA_NUMBER: "919000000000", WA_PHOTO_WAIT_MS: "400" });
 
 const { default: db } = await import("../src/db.js");
 const { createApp } = await import("../src/app.js");
@@ -453,6 +453,8 @@ function chat(from, name) {
       await realFetch(base + "/api/public/whatsapp", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Signature-256": "sha256=" + crypto.createHmac("sha256", "app-secret").update(raw).digest("hex") }, body: raw });
     }
     await wait(msgs.includes("photo") ? 900 : 120);
+    // Photos are resized and saved first, which takes longer on a busy computer.
+    for (let i = 0; msgs.includes("photo") && i < 40 && !outside.slice(start).some((o) => o.url.endsWith("/messages")); i++) await wait(150);
     return outside.slice(start).filter((o) => o.url.endsWith("/messages")).map((o) => JSON.parse(o.body));
   };
 }
@@ -640,12 +642,16 @@ test("WhatsApp bot: thinks, remembers, uses real figures, and help works without
   assert.equal(problem("EMI lagbhag ₹34,713 hogi, 8.5% par", '{"Monthly EMI":"₹34,713","Rate":"8.5% a year"}'), "");
   assert.equal(problem("80,000 income par ₹46.09 lakh", "80 hazar salary, ₹46.09 lakh"), "");
   assert.ok(problem("Stamp duty 5% hoti hai", "Stamp duty depends on the state"));
+  assert.ok(problem("Local brokers ki madad lein", ""));
+  assert.equal(problem("Agent ka brokerage pehle likhit mein tay karein.", ""), "");
   for (const t of ["Property kuch minutes mein live hogi", "hum aapko zaroor update karenge", "naya ghar aate hi bata denge"]) assert.ok(problem(t, ""), t);
   assert.equal(problem("Main aapki madad kar sakta hoon. Listing free hai.", ""), "");
   next = [says("Stamp duty wahan 3% hai."), says("Stamp duty 4% hai.")];
   assert.match(bodyOf(await last("assam me stamp duty kitni hai")), /andaaza nahi/, "a made-up rate is never sent");
   next = [tool("show_property", { number: 1 })];
   assert.match(bodyOf(await last("pehla wala dikhao na kaisa hai")), new RegExp(p.slug));
+  next = [says("Theek hai, visit ki request team ko bhej deta hoon."), tool("book_visit", { number: 1 })];
+  assert.ok(idsOf(await last("ise kal dekhne aana hai mujhe")).some((x) => x.startsWith("d:")), "a claim without an action becomes the action");
   next = [tool("call_team", { reason: "Loan mein madad chahiye" })];
   await say("aapki service se dikkat hai, support chahiye, kya karu");
   assert.match(db.prepare("SELECT message FROM leads WHERE phone = ? AND property_id IS NULL").get("+" + from).message, /Loan mein madad|baat/);

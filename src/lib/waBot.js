@@ -632,6 +632,11 @@ async function decide(c, text) {
     await (p ? show(c, p) : sendButtons(c.phone, "Yeh property list mein nahi mili. Nayi search karein?", [["find", "Nayi search"], ["menu", "Menu"]]));
     return true;
   }
+  if (r.step === "book_visit") {
+    const p = listing(c, a.number) || (c.data.shown?.length === 1 ? listing(c, 1) : null);
+    await (p ? press(c, `v:${p.id}`) : sendButtons(c.phone, "Kaunsi property dekhni hai? Pehle use list mein se khol lijiye.", [["find", "Find a property"], ["menu", "Menu"]]));
+    return true;
+  }
   if (r.step === "list_property") {
     const l = only({ ...base, purpose: ["sale", "rent"].includes(a.purpose) ? a.purpose : undefined, price: num(a.price, 500, 1e11), furnishing: ["full", "semi", "unfurnished"].includes(a.furnishing) ? a.furnishing : undefined });
     if (num(a.size, 1, 1e7)) Object.assign(l, { [areaKey({ category: l.category || c.data.l?.category })]: Number(a.size), areaUnit: UNIT_LABEL[a.unit] ? a.unit : "sqft" });

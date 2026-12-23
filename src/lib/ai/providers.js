@@ -12,7 +12,7 @@ const list = (k, d) => (env(k) || d).split(",").map((s) => s.trim()).filter(Bool
 export const PROVIDERS = {
   gemini: () => env("GEMINI_API_KEY") && {
     url: "https://generativelanguage.googleapis.com/v1beta/openai", key: env("GEMINI_API_KEY"),
-    models: list("GEMINI_MODEL", "gemini-3.5-flash-lite,gemini-3.8-flash"), embed: env("GEMINI_EMBED_MODEL") || "gemini-embedding-001",
+    models: list("GEMINI_MODEL", "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3-flash-preview"), embed: env("GEMINI_EMBED_MODEL") || "gemini-embedding-001",
   },
   groq: () => env("GROQ_API_KEY") && {
     url: "https://api.groq.com/openai/v1", key: env("GROQ_API_KEY"), models: list("GROQ_MODEL", "openai/gpt-oss-120b,openai/gpt-oss-20b"), whisper: env("GROQ_WHISPER_MODEL") || "whisper-large-v3-turbo",

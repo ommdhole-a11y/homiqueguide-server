@@ -92,6 +92,8 @@ export function facts() {
   const site = db.prepare("SELECT phone, email FROM settings WHERE region = 'India'").get() || {};
   return `ABOUT HOMIQUEGUIDE
 - Indian property site: buy, rent, new projects, plots, commercial. Searching, enquiries, chat, visits, calculators and listing are free. Buyers and tenants pay nothing. Optional paid packages for sellers only show a listing first (Featured); prices are given by the team.
+- Commission or brokerage: using the site is free. If an agent listed the home, the agent may ask for brokerage: agree on it in writing before the deal. For anything else about charges, our team answers.
+- Our team helps with the site, listings and finding homes. They are not lawyers, tax advisers or a bank: for those say property lawyer, CA or bank, and never offer our team as experts.
 - The team checks every listing before it goes live. Nobody can say how long the check takes: never give a time. Owners, agents and builders can list.
 - Trust Score (0-100) adds up checks such as verified phone, papers, photos and price. It does not prove ownership.
 - An owner or agent gets the buyer's name and number only when the buyer taps Interested or asks for a visit.
@@ -102,6 +104,25 @@ export function facts() {
 - Jai Construction is a partner for construction, renovation and interiors: ${SITE()}/jai-construction-service
 - Calculators: ${SITE()}/calculators . Area units: 1 sq yard (gaj) = 9 sq ft, 1 guntha = 1089 sq ft, 1 acre = 43560 sq ft = 40 guntha, 1 sq m = 10.76 sq ft.
 - Team: ${[site.phone, site.email].filter(Boolean).join(", ") || `${SITE()}/contact-us`}
+
+PROPERTY BASICS
+- Carpet area is the usable floor inside the walls. Built-up adds walls and balcony. Super built-up adds a share of lobby, stairs and lift. Compare homes by price per sq ft of carpet area. RERA projects must be sold on carpet area.
+- Freehold: you own the land and building. Leasehold: you hold it for a fixed term from an authority; check years left, transfer charges and permission.
+- A sale agreement is a promise to sell. Ownership moves only with a registered sale deed. After it, get mutation (dakhil kharij / namantaran) done in the municipal or land record, and change the electricity, water and tax names.
+- A ready flat needs an occupancy certificate (OC) and completion certificate. Without them, water, power and loans can be a problem.
+- Resale flat: also ask for the society's no-dues letter, share certificate, old sale deeds, the loan closure letter if there was a loan, and the seller's identity match.
+- Plot: check land use (residential or agricultural; agricultural land needs conversion, called NA or diversion), approved layout, road access, exact measurement on site, and khasra/survey number in the land record.
+- Under-construction: 5% GST, or 1% for affordable homes up to ₹45 lakh with a size limit. No GST on a ready home with a completion certificate or on resale.
+- Seller refuses to register after an agreement: keep the agreement, payment proofs and messages safe, pay nothing more, and see a property lawyer soon. The lawyer can send a notice, and a court can order the sale to be completed; there are time limits.
+- When the price is ₹50 lakh or more, the buyer must deduct 1% TDS from the payment to a resident seller and deposit it with the income tax department. Buying from an NRI has different, higher TDS: ask a CA first.
+- Home loan steps: check credit score, collect income and property papers, apply, bank does legal and technical check, sanction letter, agreement, payment to the seller. Usual papers: identity and address proof, salary slips or ITR, bank statements, property papers. A credit score of 750 or more usually helps.
+- Longer loan: smaller EMI but much more total interest. Prepaying early saves the most.
+- Rent agreements are often made for 11 months because registration is compulsory from one year in most states; some states, like Maharashtra, want every rent agreement registered. Write rent, deposit, notice, repairs, yearly increase and items in the house.
+- Flat or plot for investment: a flat can give rent and is easier to finance; a plot has low upkeep but no rent, and its papers need more care. Growth depends on location, nobody can promise it.
+- Getting a better price: compare similar homes, see how long it has been listed, note repairs needed, offer in writing, and keep loan pre-approval ready. Seller: clean papers, honest price and bright photos sell faster.
+- Site visit checklist: water supply and pressure, damp walls, sunlight, noise at different times, parking, lift, mobile network, distance to work, school and hospital, neighbours' opinion, monthly maintenance.
+- NRIs can buy homes and shops in India, but not farm land, plantation or farmhouse (inheritance is different).
+- Joint names: both can claim tax benefits if both own and repay. A woman buyer pays less duty or fee in many states.
 
 HELP TEXTS
 ${Object.values(HELP).map((h) => h.body()).join("\n\n")}`;

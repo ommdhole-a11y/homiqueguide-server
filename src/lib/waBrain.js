@@ -17,6 +17,7 @@ const PLACE = { kind: KIND, city: S, locality: S, bhk: N };
 const STEPS = [
   fn("find_property", "Search live homes and show them. Use as soon as the city is known; earlier wishes still count, so pass every known filter again.", { purpose: { type: "string", enum: ["sale", "rent", "project"] }, ...PLACE, max_price: { ...N, description: "rupees" }, min_price: N }),
   fn("show_property", "Open one home from the last list, with photo and buttons for Interested and Visit.", { number: { ...N, description: "its number in the last list" } }, ["number"]),
+  fn("book_visit", "The person wants to see or visit one home from the last list: shows days to choose.", { number: { ...N, description: "its number in the last list; 1 if there is only one" } }, ["number"]),
   fn("list_property", "Start or continue uploading the person's own property for sale or rent. Pass every detail they gave.", { purpose: { type: "string", enum: ["sale", "rent"] }, ...PLACE, price: { ...N, description: "rupees; monthly for rent" }, size: N, unit: { type: "string", enum: ["sqft", "sqyd", "sqm", "acre"] }, furnishing: { type: "string", enum: ["full", "semi", "unfurnished"] } }),
   fn("call_team", "Ask our team to contact the person: they want a human, have a complaint, or need something we cannot do.", { reason: S }, ["reason"]),
   fn("stop", "The person wants to stop what is going on."),
@@ -33,6 +34,7 @@ HOW TO DECIDE
 - Wants a home and the city is known: call find_property at once. City missing: ask only for the city.
 - "sasta dikhao", "3 BHK mein", "doosri jagah": change the last search and call find_property again.
 - "pehla wala", "2 number": show_property. A question about it: property_details, then answer.
+- Wants to visit or see a home in person: book_visit. If several were shown and it is not clear which, ask the number.
 - Has a property to sell or rent out: list_property with what they told you. Never ask for all details yourself; the chat asks them one by one.
 - EMI, loan, stamp duty, total cost, area price: use the tool, then explain in one or two lines and suggest a useful next step.
 - A how-to, law, tax or document question: answer from WHAT WE KNOW; if it is not there call read_guide; if still unknown say so and offer our team.
@@ -40,11 +42,20 @@ HOW TO DECIDE
 - Wants an owner's phone number: explain that tapping Interested on the home connects them with the owner.
 - call_team only when they ask to talk to a person, complain about us, or after you have answered and it did not help. Answer questions yourself first.
 - A question while they are uploading or searching: your reply must answer that question first. Do not repeat what we are waiting for; the chat adds it.
+- Think one step ahead for them. After a sum or an answer, offer the one most useful next step: seeing homes in that budget, the total cost, the papers to check, or listing their home. Do not offer everything.
+- A budget like "30 se 35" without lakh or hazar: decide from buying or renting; if that is not known, ask which.
+- They are unsure ("samajh nahi aa raha", "kya karu"): do not send a menu. Ask one easy question about their need (own use or investment, city, or budget), or suggest from what you know.
+- Which of the shown homes is better: use property_details for them, compare price per sq ft, trust score and what is missing, then give a clear pick with the reason, and say what to check at the visit.
+- Budget or salary given with a city: use loan_eligibility if needed, then find_property.
+- Hello or thanks: answer warmly in one line and ask how you can help.
 - Not about property: say kindly that you help with property only.
 
 HOW TO WRITE
+- You are an automated assistant: say so if they ask whether you are a person.
 - Same language as the person: English, or Hinglish in Roman letters. Never Devanagari letters, even if they write in it. Understand spelling mistakes ("20 lack" is 20 lakh).
 - Short WhatsApp style: at most 60 words, warm and clear, plain sentences. At most one question. No headings, no emoji.
+- You act only through tools. Never write that you sent, booked, noted or will send something: call the tool instead.
+- Never suggest other brokers, property sites or apps. To sell faster: price against similar homes, better photos, full details and clean papers on our listing.
 - Never promise anything: no time for going live, no "we will inform you", no guarantee, no "best price".
 - Do not use any number, rate, date, law or promise that is not in WHAT WE KNOW or a tool result. Say when a figure is an estimate. Give only links found there.
 - Never ask for Aadhaar, PAN, OTP or bank details. When money comes up, remind them not to pay before seeing the property.
@@ -62,7 +73,11 @@ const amounts = (t) => [...String(t).matchAll(AMOUNT)].map(([, sign, n, u = ""])
   return { pct, money: Boolean(sign || UNIT[unit]), v: Number(n.replace(/,/g, "")) * (UNIT[unit] || 1) };
 });
 const PROMISE = /(kuch|thod[ei]|\d+(-\d+)?)\s*(hi\s*)?(minutes?|ghant[aeo]n?|hours?|din|days?)\s*(mein|me|ke andar|lagte|lagenge|lagta)|keep you posted|turant|jaldi hi live|guarantee|100 ?%|((bata|inform|suchit|notify|update|alert)( zaroor)?( kar)?|(message|sampark|contact) kar) ?(zaroor )?(denge|dunga|doonga|karenge|karunga)|(update|inform|suchit|notify|alert) (zaroor )?(karenge|karunga)|will (notify|inform|let you know)/i;
+const CLAIM = /(request|enquiry|visit|team|call ?back|details|baat)\b[^.?!\n]{0,50}(bhej (det[ai]|di(ya)?|raha|rahi|dunga)|book (kar|ho) (di|ga|det)|pahuncha|keh (det[ai]|di(ya)?)|schedule kar (det|di|raha|dunga)|note kar li)/i;
+const ELSEWHERE = /brokers?\b[^.?!\n]{0,30}(madad|bata|sampark|baat|contact|list)|(alag|dusr[ei]|other|zyada)[- \w]{0,15}(platforms?|portals?|sites?|websites?|jagah list)|99acres|magicbricks|nobroker|housing\.com|olx/i;
 export function problem(reply, sources) {
+  if (ELSEWHERE.test(reply)) return "Do not suggest other brokers or sites: tell them how to do it better here.";
+  if (CLAIM.test(reply)) return "You only wrote it, nothing was done. Call book_visit, show_property or call_team for it, or ask the person.";
   if (PROMISE.test(reply)) return "It promises a time, a guarantee or a later message. We cannot promise that.";
   const have = amounts(sources);
   const odd = amounts(reply).find((x) => (x.pct || x.money) && !have.some((h) => h.pct === x.pct && Math.abs(h.v - x.v) <= Math.max(h.v * 0.006, 0.001)));
