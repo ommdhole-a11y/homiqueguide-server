@@ -758,6 +758,10 @@ test("WhatsApp bot: only its own number, and quiet while the owner is talking", 
   assert.equal(await post(said("hi")), 1);
   assert.equal(await post({ metadata: { phone_number_id: "1" }, message_echoes: [{ id: "e1", to: "919811100099", type: "text", text: { body: "Main call karta hoon" } }] }), 0);
   assert.equal(await post(said("hi")), 0, "the owner is talking");
+  db.prepare("UPDATE wa_contacts SET human_until = ? WHERE phone = ?").run(new Date(Date.now() + 10 * 3600e3).toISOString(), "+919811100099");
+  assert.equal(await post(said("kal milte hain")), 0, "still the owner's chat");
+  assert.equal(await post(said("Hi")), 1, "a new hi after an hour brings the bot back");
+  db.prepare("UPDATE wa_contacts SET human_until = ? WHERE phone = ?").run(new Date(Date.now() + 12 * 3600e3).toISOString(), "+919811100099");
   assert.equal(await post(said("menu")), 1, "menu brings the bot back");
   assert.equal(await post(said("hi")), 1);
 });

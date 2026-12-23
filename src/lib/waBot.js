@@ -782,11 +782,16 @@ export function humanReplied(to) {
   db.prepare(`INSERT INTO wa_contacts (phone, last_in_at, name, human_until) VALUES (?, '', '', ?)
     ON CONFLICT(phone) DO UPDATE SET human_until = excluded.human_until`).run(phone, new Date(Date.now() + HUMAN_HOURS * 3600e3).toISOString());
 }
-// "Menu" or a button brings the bot back.
+// "Menu" or a button brings the bot back. So does a fresh "hi" once the owner
+// has been quiet for an hour: that is a new chat, not an answer to them.
+const GREETING = /^\s*(hi+|hii+|hey+|hello+|helo|namaste|namaskar|start)\b[\s\w.!]{0,20}$/i;
 function humanTalking(msg, from) {
   const until = db.prepare("SELECT human_until u FROM wa_contacts WHERE phone = ?").get(from)?.u || "";
   if (until <= new Date().toISOString()) return false;
-  if (msg.type !== "interactive" && !/^\s*(menu|bot)\s*[.!]*\s*$/i.test(msg.text?.body || "")) return true;
+  const said = msg.text?.body || "";
+  const quiet = Date.now() - (Date.parse(until) - HUMAN_HOURS * 3600e3);
+  const back = msg.type === "interactive" || /^\s*(menu|bot)\s*[.!]*\s*$/i.test(said) || (quiet > 3600e3 && GREETING.test(said));
+  if (!back) return true;
   db.prepare("UPDATE wa_contacts SET human_until = '' WHERE phone = ?").run(from);
   return false;
 }
