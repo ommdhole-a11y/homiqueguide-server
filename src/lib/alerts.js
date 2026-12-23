@@ -109,7 +109,7 @@ export function tipsFor(p) {
   if (p.price_label === "high") t.push(`Your price is ${Math.round(p.price_diff_pct)}% above similar homes. A lower price can bring more enquiries.`);
   if ((p.description || "").length < 150) t.push("Write a longer description: floor, sunlight, parking, what is nearby.");
   if (!db.prepare("SELECT 1 FROM visit_slots WHERE property_id = ? AND starts_at > ?").get(p.id, new Date().toISOString())) t.push("Open some visit times so buyers can book on their own.");
-  if (p.trust_score < 70) t.push("Raise your Trust Score: verify your phone and upload a property document.");
+  if (p.trust_score < 70) t.push("Verify your phone and upload a property document. Buyers contact checked listings first.");
   return t;
 }
 

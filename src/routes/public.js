@@ -102,7 +102,7 @@ router.post("/:region/leads", requireRegion, (req, res) => {
     phone: body.phone,
     interest,
     region: req.region,
-    message: body.message || body.subject || "",
+    message: [body.subject && body.message ? `Subject: ${String(body.subject).slice(0, 150)}` : "", body.message || body.subject || ""].filter(Boolean).join("\n"),
     source: body.source || "contact",
   });
 

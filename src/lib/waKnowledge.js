@@ -95,7 +95,7 @@ export function facts() {
 - Commission or brokerage: using the site is free. If an agent listed the home, the agent may ask for brokerage: agree on it in writing before the deal. For anything else about charges, our team answers.
 - Our team helps with the site, listings and finding homes. They are not lawyers, tax advisers or a bank: for those say property lawyer, CA or bank, and never offer our team as experts.
 - The team checks every listing before it goes live. Nobody can say how long the check takes: never give a time. Owners, agents and builders can list.
-- Trust Score (0-100) adds up checks such as verified phone, papers, photos and price. It does not prove ownership.
+- Every listing is checked by our team before it goes live. That does not prove ownership: check the papers yourself.
 - An owner or agent gets the buyer's name and number only when the buyer taps Interested or asks for a visit.
 - There are no automatic WhatsApp alerts for new homes. Email alerts: search on the site, sign in and tap Alert me.
 - Paying a token or advance before seeing the home and its papers is never safe, whoever asks for it.

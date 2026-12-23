@@ -196,4 +196,12 @@ export const PLATFORM_AI_MIGRATIONS = (addColumn) => [
       `);
     },
   },
+  {
+    id: "018_places_approvals_profile",
+    up(db) {
+      addColumn(db, "properties", "state", "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, "properties", "approvals", "TEXT NOT NULL DEFAULT '[]'");
+      addColumn(db, "user_profiles", "state", "TEXT NOT NULL DEFAULT ''");
+    },
+  },
 ];

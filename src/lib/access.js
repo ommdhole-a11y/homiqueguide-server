@@ -10,7 +10,7 @@ export const ORG_ADMIN_ROLES = ["owner", "admin"];
 export function memberships(userId) {
   return db
     .prepare(
-      `SELECT m.organization_id AS id, m.role, o.type, o.name, o.verified_at
+      `SELECT m.organization_id AS id, m.role, o.type, o.name, o.logo_url, o.verified_at
        FROM organization_members m JOIN organizations o ON o.id = m.organization_id
        WHERE m.user_id = ? AND m.status = 'active' AND o.deleted_at IS NULL
        ORDER BY m.created_at`

@@ -761,3 +761,38 @@ test("WhatsApp bot: only its own number, and quiet while the owner is talking", 
   assert.equal(await post(said("menu")), 1, "menu brings the bot back");
   assert.equal(await post(said("hi")), 1);
 });
+
+// ------------------------------------------------ places, map, approvals, profile photo
+
+test("cities, areas, approvals by city and the visitor's place", async () => {
+  const c = client();
+  const get = async (u) => (await c.call("GET", `/api/public${u}`)).body.data;
+  assert.equal((await get("/india/places/cities?q=bengal"))[0].name, "Bangalore");
+  assert.equal((await get("/india/places/areas?q=dattawadi&city=Nagpur"))[0].pincode, "440023");
+  const a = await get("/india/places/approvals?city=Nagpur");
+  assert.equal(a.rera, "MahaRERA");
+  assert.ok(a.options.some((o) => o.id === "nmrda"));
+  assert.ok(!(await get("/india/places/approvals?city=Bhopal")).options.some((o) => o.id === "nmrda"));
+  assert.equal((await get("/india/places/where?lat=21.15&lon=79.05")).slug, "nagpur");
+  assert.equal(await get("/india/places/where"), null); // a local address has no city
+  assert.equal((await c.call("GET", "/api/public/india/nearby")).status, 400);
+});
+
+test("a listing keeps its approvals, state and tenants, and shows up near its city only", async () => {
+  const id = "near1";
+  const { readFields } = await import("../src/lib/listingWrite.js");
+  const { v, errors } = readFields({ purpose: "rent", category: "residential", type: "Apartment", bhk: 2, city: "Nagpur", locality: "Dattawadi", price: 15000, preferredTenants: "girls", approvals: ["nmrda", "made-up"] });
+  assert.deepEqual(errors, {});
+  assert.equal(v.state, "Maharashtra");
+  assert.equal(v.approvals, '["nmrda"]');
+  assert.equal(v.preferred_tenants, "girls");
+  db.prepare("INSERT INTO properties (id, title, location, city, state, locality, price, type, purpose, category, status, region, slug, approvals, moderation_status) VALUES (?, 'Flat', 'x', 'Nagpur', 'Maharashtra', 'Dattawadi', 15000, 'Apartment', 'rent', 'residential', 'Active', 'India', 'near-1', ?, 'approved')").run(id, v.approvals);
+  const c = client();
+  const near = (await c.call("GET", "/api/public/india/nearby?city=nagpur&km=40&show=rent")).body.data;
+  const hit = near.items.find((p) => p.id === id);
+  assert.ok(hit.distanceKm < 10);
+  assert.equal(hit.point.approx, true);
+  assert.equal(hit.approvals[0].short, "NMRDA");
+  assert.ok(!(await c.call("GET", "/api/public/india/nearby?city=pune&km=40")).body.data.items.some((p) => p.id === id));
+  db.prepare("DELETE FROM properties WHERE id = ?").run(id);
+});

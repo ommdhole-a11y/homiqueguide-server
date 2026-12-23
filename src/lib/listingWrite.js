@@ -9,6 +9,8 @@ import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, TENA
 import { keyFromUrl } from "./storage.js";
 import { str, text, num, oneOf } from "../routes/app/helpers.js";
 import { normalizePhone } from "./validate.js";
+import { cleanApprovals } from "./approvals.js";
+import { findCity } from "./geo.js";
 import { refreshListing } from "./trust/index.js";
 
 const AMENITY_MAX = 40;
@@ -76,6 +78,7 @@ export function readFields(b, existing = {}) {
     project_area: num(pick("projectArea", existing.project_area), { max: 100000 }),
     builder_name: str(pick("builderName", existing.builder_name || ""), 120),
     city: str(pick("city", existing.city || ""), 80),
+    state: str(pick("stateName", existing.state || ""), 60),
     locality: str(pick("locality", existing.locality || ""), 120),
     address: str(pick("address", existing.address || ""), 300),
     pincode: str(pick("pincode", existing.pincode || ""), 12),
@@ -97,6 +100,9 @@ export function readFields(b, existing = {}) {
   v.amenities = JSON.stringify(
     asList(pick("amenities", null), existing.amenities).map((a) => str(a, 60)).filter(Boolean).slice(0, AMENITY_MAX)
   );
+  v.approvals = JSON.stringify(cleanApprovals(asList(pick("approvals", null), existing.approvals)));
+  // The state follows the city, so "Nagpur" alone is enough.
+  if (v.city && !v.state) v.state = findCity(v.city)?.state || "";
   v.other_rooms = JSON.stringify(
     [...new Set(asList(pick("otherRooms", null), existing.other_rooms).filter((r) => OTHER_ROOMS.includes(r)))]
   );
@@ -160,7 +166,7 @@ const keyMap = {
   total_units: "totalUnits", total_towers: "totalTowers", project_area: "projectArea", builder_name: "builderName",
   contact_name: "contactName", contact_phone: "contactPhone", whatsapp_phone: "whatsappPhone",
   available_from: "availableFrom", preferred_tenants: "preferredTenants", transaction_type: "transactionType",
-  covered_parking: "coveredParking", open_parking: "openParking", other_rooms: "otherRooms",
+  covered_parking: "coveredParking", open_parking: "openParking", other_rooms: "otherRooms", state: "stateName",
 };
 export const fieldErrors = (errors) => Object.fromEntries(Object.entries(errors).map(([k, m]) => [keyMap[k] || k, m]));
 
@@ -174,7 +180,7 @@ const COLS = [
   "price_negotiable", "maintenance", "deposit", "possession", "property_age", "locality", "address", "pincode", "latitude",
   "longitude", "video_url", "price_max", "area_max", "rera_number", "project_status", "possession_date", "configurations",
   "total_units", "total_towers", "project_area", "builder_name", "contact_name", "contact_phone", "whatsapp_phone",
-  "available_from", "preferred_tenants", "transaction_type", "ownership", "covered_parking", "open_parking", "other_rooms",
+  "available_from", "preferred_tenants", "transaction_type", "ownership", "covered_parking", "open_parking", "other_rooms", "state", "approvals",
 ];
 
 export function makeSlug(v, id) {

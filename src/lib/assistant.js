@@ -51,7 +51,7 @@ const IMPL = {
     const cols = rows.map((p) => {
       const f = fairPrice(p);
       const a = p.carpet_area || p.super_area || p.plot_area;
-      return { ...card(p), rows: { Price: p.price ? `${inr(p.price)}${p.purpose === "rent" ? " / month" : ""}` : "On request", Area: a ? `${a} ${p.area_unit}` : "Not given", BHK: p.bhk ?? "Not given", Furnishing: p.furnishing || "Not given", "Trust Score": `${p.trust_score} / 100`, "Price check": f.enough ? { low: "Below area median", fair: "Around area median", high: "Above area median" }[f.label] : "Not enough data", "Listed by": p.listed_by } };
+      return { ...card(p), rows: { Price: p.price ? `${inr(p.price)}${p.purpose === "rent" ? " / month" : ""}` : "On request", Area: a ? `${a} ${p.area_unit}` : "Not given", BHK: p.bhk ?? "Not given", Furnishing: p.furnishing || "Not given", "Price check": f.enough ? { low: "Below area median", fair: "Around area median", high: "Above area median" }[f.label] : "Not enough data", "Listed by": p.listed_by } };
     });
     return { data: cols.map((c) => ({ title: c.title, slug: c.slug, ...c.rows })), blocks: [{ type: "compare", items: cols }], text: "Yeh raha comparison:" };
   },

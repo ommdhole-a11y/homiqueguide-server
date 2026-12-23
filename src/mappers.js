@@ -1,6 +1,8 @@
 import db from "./db.js";
 import { imageAlt } from "./lib/seo.js";
-import { listingContact, publicListerName } from "./lib/listingContact.js";
+import { readApprovals, reraName } from "./lib/approvals.js";
+import { findCity, pointOf } from "./lib/geo.js";
+import { listerPhoto, listingContact, publicListerName } from "./lib/listingContact.js";
 
 const mediaStmt = () =>
   db.prepare("SELECT kind, url, caption FROM property_media WHERE property_id = ? ORDER BY sort_order, created_at");
@@ -18,6 +20,7 @@ export function mapProperty(row) {
   } catch {
     amenities = [];
   }
+  const place = row.region === "India" ? findCity(row.city, row.state) : null;
   return {
     id: row.id,
     title: row.title,
@@ -40,6 +43,12 @@ export function mapProperty(row) {
     category: row.category || "residential",
     bhk: row.bhk ?? row.bedrooms ?? null,
     locality: row.locality || "",
+    state: row.state || place?.state || "",
+    citySlug: place?.slug || "",
+    // Map position: the lister's own point, else the middle of the area (approx).
+    point: row.region === "India" ? pointOf(row) : null,
+    approvals: readApprovals(row.approvals),
+    reraName: reraName(row.state || place?.state),
     pincode: row.pincode || "",
     furnishing: row.furnishing || "",
     floorNo: row.floor_no ?? null,
@@ -91,6 +100,7 @@ export function mapProperty(row) {
     ownerListing: Boolean(row.owner_user_id || row.organization_id),
     // Never the number itself: buyers get it from the contact endpoint.
     listerName: publicListerName(row),
+    listerPhoto: listerPhoto(row),
     canCall: Boolean(listingContact(row).phone),
     moderationStatus: row.moderation_status || "approved",
     trustScore: row.trust_score || 0,

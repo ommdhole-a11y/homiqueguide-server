@@ -243,7 +243,7 @@ async function results(c) {
   }
   const near = r.relaxed ? "Bilkul waisi nahi mili, par yeh milti julti hain:\n\n" : "";
   return sendList(c.phone,
-    `${near}${r.total} property mili (${wants}):\n\n${r.items.map(({ p }, i) => `${i + 1}. ${p.title}\n${priceOf(p)} | Trust ${p.trust_score}/100`).join("\n\n")}\n\nPhoto aur details ke liye neeche se chuniye.`,
+    `${near}${r.total} property mili (${wants}):\n\n${r.items.map(({ p }, i) => `${i + 1}. ${p.title}\n${priceOf(p)}`).join("\n\n")}\n\nPhoto aur details ke liye neeche se chuniye.`,
     "Property dekhiye",
     [...r.items.map(({ p }, i) => [`x:${p.id}`, `${i + 1}. ${priceOf(p)}`, p.title]), ["find", "Nayi search"], ["call", "Team se baat"]]);
 }
@@ -256,7 +256,7 @@ function show(c, p) {
   const area = p.category === "land" ? p.plot_area : p.carpet_area || p.super_area;
   const api = (process.env.API_PUBLIC_URL || "").replace(/\/$/, "");
   return sendButtons(c.phone,
-    [p.title, priceOf(p), area ? `${area} ${UNIT_LABEL[p.area_unit] || "sq ft"}` : "", [p.locality, p.city].filter(Boolean).join(", "), `Trust score ${p.trust_score}/100`, "", `Sab photos aur details:\n${SITE()}/properties/${p.slug}`, "", "Interested ya Visit dabane par aapka naam aur number owner/agent ko diya jayega. Visit se pehle koi paisa mat bhejiye."].filter((s, i) => s || i > 4).join("\n").slice(0, 1024),
+    [p.title, priceOf(p), area ? `${area} ${UNIT_LABEL[p.area_unit] || "sq ft"}` : "", [p.locality, p.city].filter(Boolean).join(", "), "", `Sab photos aur details:\n${SITE()}/properties/${p.slug}`, "", "Interested ya Visit dabane par aapka naam aur number owner/agent ko diya jayega. Visit se pehle koi paisa mat bhejiye."].filter((s, i) => s || i > 4).join("\n").slice(0, 1024),
     [[`i:${p.id}`, "Interested"], [`v:${p.id}`, "Visit karna hai"], ["find", "Aur property"]],
     api.startsWith("https://") && p.cover_url ? `${api}/api/public/india/properties/${p.slug}/share.jpg` : "");
 }
@@ -607,7 +607,7 @@ const listing = (c, n) => live(c.data.shown?.[Number(n) - 1] || "");
 const details = (c) => (numbers) => (Array.isArray(numbers) ? numbers : []).slice(0, 3).map((n) => {
   const p = listing(c, n);
   if (!p) return { number: n, error: "Not in the last list" };
-  return { number: n, title: p.title, price: priceOf(p), negotiable: Boolean(p.price_negotiable), bhk: p.bhk, bathrooms: p.bathrooms, carpet_area: p.carpet_area, plot_area: p.plot_area, unit: p.area_unit, floor: p.floor_no, total_floors: p.total_floors, facing: p.facing, furnishing: p.furnishing, parking: { covered: p.covered_parking, open: p.open_parking }, deposit: p.deposit, maintenance: p.maintenance, possession: p.possession, ownership: p.ownership, available_from: p.available_from, tenants: p.preferred_tenants, amenities: JSON.parse(p.amenities || "[]"), listed_by: p.listed_by, rera: p.rera_number, trust_score: p.trust_score, price_check: p.price_label || "not enough data", description: p.description.slice(0, 900), note: "Empty means the listing does not say it: suggest asking the owner." };
+  return { number: n, title: p.title, price: priceOf(p), negotiable: Boolean(p.price_negotiable), bhk: p.bhk, bathrooms: p.bathrooms, carpet_area: p.carpet_area, plot_area: p.plot_area, unit: p.area_unit, floor: p.floor_no, total_floors: p.total_floors, facing: p.facing, furnishing: p.furnishing, parking: { covered: p.covered_parking, open: p.open_parking }, deposit: p.deposit, maintenance: p.maintenance, possession: p.possession, ownership: p.ownership, available_from: p.available_from, tenants: p.preferred_tenants, amenities: JSON.parse(p.amenities || "[]"), listed_by: p.listed_by, rera: p.rera_number, price_check: p.price_label || "not enough data", description: p.description.slice(0, 900), note: "Empty means the listing does not say it: suggest asking the owner." };
 });
 function where(c) {
   const d = c.data;

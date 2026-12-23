@@ -19,6 +19,7 @@ import appRoutes from "./routes/app/index.js";
 import adminRoutes from "./routes/admin.js";
 import adminListingRoutes from "./routes/adminListings.js";
 import publicSmartRoutes from "./routes/publicSmart.js";
+import publicPlacesRoutes from "./routes/publicPlaces.js";
 import adminSmartRoutes from "./routes/adminSmart.js";
 import adminWhatsappRoutes from "./routes/adminWhatsapp.js";
 import { securityHeaders, rateLimit, isProduction, isTrustedServer } from "./lib/security.js";
@@ -66,6 +67,7 @@ export function createApp() {
   app.use("/api/seo-pages", seoRoutes);
   app.use("/api/settings", settingsRoutes);
   app.use("/api/dashboard", dashboardRoutes);
+  app.use("/api/public", publicPlacesRoutes);
   app.use("/api/public", publicSmartRoutes);
   app.use("/api/public", publicRoutes);
   app.use("/api/banners", bannerRoutes);

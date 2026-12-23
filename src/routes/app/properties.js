@@ -81,6 +81,9 @@ router.post("/", (req, res) => {
   const roles = db.prepare("SELECT role FROM user_roles WHERE user_id = ?").all(req.account.id).map((r) => r.role);
   const listedBy = org ? (org.type === "developer" ? "builder" : "agent") : roles.some((r) => ["agent", "broker"].includes(r)) ? "agent" : "owner";
 
+  // Posting a property makes a buyer or tenant an owner too: no role to add first.
+  if (!orgId && !roles.some((r) => ["owner", "agent", "broker"].includes(r))) db.prepare("INSERT OR IGNORE INTO user_roles (user_id, role) VALUES (?, 'owner')").run(req.account.id);
+
   const id = insertListing(v, { owner: orgId ? null : req.account.id, org: orgId, listedBy, createdBy: req.account.id });
   audit(req, "property.created", { entity: "property", entityId: id });
   res.status(201).json({ data: mapListing(db.prepare("SELECT * FROM properties WHERE id = ?").get(id), { owner: true }) });

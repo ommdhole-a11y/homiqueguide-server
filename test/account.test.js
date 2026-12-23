@@ -125,6 +125,27 @@ test("admin login works for staff and the token opens admin routes", async () =>
   assert.equal(leads.status, 200);
 });
 
+test("admin leads are grouped by where they came from and can be assigned", async () => {
+  const c = client();
+  const token = (await c.call("POST", "/api/auth/login", { email: "admin@test.dev", password: "AdminPass1" })).body.token;
+  const auth = { Authorization: `Bearer ${token}` };
+  for (const source of ["contact", "dealers"]) {
+    const r = await client().call("POST", "/api/public/india/leads", { name: `From ${source}`, email: "g@test.dev", phone: "+919811100022", message: "Hello there", source });
+    assert.equal(r.status, 201);
+  }
+  const rows = (await c.call("GET", "/api/leads", undefined, auth)).body.data;
+  const contact = rows.find((l) => l.name === "From contact");
+  assert.equal(contact.group, "contact");
+  assert.equal(rows.find((l) => l.name === "From dealers").group, "dealers");
+  assert.equal((await client().call("GET", "/api/leads/assignees")).status, 401);
+  assert.equal((await client().call("POST", "/api/leads/assign", { ids: [contact.id] })).status, 401);
+  const people = (await c.call("GET", "/api/leads/assignees", undefined, auth)).body.data;
+  const given = await c.call("POST", "/api/leads/assign", { ids: [contact.id], userId: people[0].id }, auth);
+  assert.equal(given.body.data[0].assignedTo, people[0].id);
+  assert.equal((await c.call("POST", "/api/leads/assign", { ids: [contact.id], userId: "nobody" }, auth)).status, 400);
+  assert.equal((await c.call("POST", "/api/leads/assign", { ids: [contact.id], userId: "" }, auth)).body.data[0].assignedTo, "");
+});
+
 test("a public account can neither log in to admin nor use a forged admin token", async () => {
   const c = client();
   const reg = await register(c);

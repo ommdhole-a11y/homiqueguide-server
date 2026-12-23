@@ -2,6 +2,8 @@
 
 import db from "../db.js";
 import { imageAlt } from "./seo.js";
+import { readApprovals, reraName } from "./approvals.js";
+import { findCity } from "./geo.js";
 
 // sale = resale / ready property, rent, project = a builder's new project.
 export const PURPOSES = ["sale", "rent", "project"];
@@ -13,7 +15,7 @@ export const TYPES = {
   land: ["Residential Plot", "Commercial Plot", "Agricultural Land", "Industrial Plot"],
 };
 export const FURNISHING = ["", "unfurnished", "semi", "full"];
-export const TENANTS = ["", "any", "family", "bachelors", "company"];
+export const TENANTS = ["", "any", "family", "bachelors", "boys", "girls", "couples", "students", "professionals", "company"];
 export const TRANSACTION_TYPES = ["", "new", "resale"];
 export const OWNERSHIP = ["", "freehold", "leasehold", "cooperative", "poa"];
 export const OTHER_ROOMS = ["Pooja room", "Study room", "Servant room", "Store room"];
@@ -106,6 +108,9 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     totalTowers: p.total_towers ?? null,
     projectArea: p.project_area ?? null,
     builderName: p.builder_name || "",
+    approvals: readApprovals(p.approvals).map((a) => a.id),
+    approvalBadges: readApprovals(p.approvals),
+    reraName: reraName(p.state || findCity(p.city)?.state),
     city: p.city,
     locality: p.locality,
     location: p.location,
@@ -127,6 +132,7 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     documents: owner ? m.filter((x) => x.kind === "document").map(({ url, caption }) => ({ url, caption })) : [],
     listedBy: p.listed_by,
     status: p.status,
+    stateName: p.state || findCity(p.city)?.state || "",
     state: liveState(p),
     moderationStatus: p.moderation_status,
     moderationNote: owner ? p.moderation_note : "",
@@ -198,7 +204,7 @@ export function autoDescription(p) {
     if (p.purpose === "rent") {
       if (p.price > 0) out.push(`Monthly rent ${inrText(p.price)}${p.deposit ? ` with a security deposit of ${inrText(p.deposit)}` : ""}.`);
       if (p.available_from) out.push(`Available from ${new Date(`${p.available_from}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}.`);
-      const who = { family: "families", bachelors: "bachelors", company: "company lease", any: "anyone" }[p.preferred_tenants];
+      const who = { family: "families only", bachelors: "bachelors", boys: "boys only", girls: "girls only", couples: "couples", students: "students", professionals: "working professionals", company: "company lease", any: "anyone" }[p.preferred_tenants];
       if (who) out.push(`Preferred tenants: ${who}.`);
     } else if (p.price > 0) {
       out.push(`Expected price ${inrText(p.price)}${p.price_negotiable ? ", negotiable" : ""}.`);

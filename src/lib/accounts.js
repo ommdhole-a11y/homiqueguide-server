@@ -49,11 +49,12 @@ export function mapAccount(user) {
     primaryRole: roles[0] || "buyer",
     activeRole,
     verified: Boolean(profile.verified_at),
-    organizations: orgs.map((o) => ({ id: o.id, name: o.name, type: o.type, role: o.role, verified: Boolean(o.verified_at) })),
+    organizations: orgs.map((o) => ({ id: o.id, name: o.name, type: o.type, role: o.role, logoUrl: o.logo_url || "", verified: Boolean(o.verified_at) })),
     isCompany: roles.some((r) => COMPANY_TYPES.includes(r)),
     profile: {
       avatarUrl: profile.avatar_url || "",
       city: profile.city || "",
+      state: profile.state || "",
       address: profile.address || "",
       companyName: profile.company_name || "",
       companyWebsite: profile.company_website || "",

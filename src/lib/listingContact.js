@@ -17,6 +17,12 @@ export function listingContact(p) {
   return { name, phone, whatsapp: p.whatsapp_phone || phone };
 }
 
+// Company logo, or the lister's own photo.
+export function listerPhoto(p) {
+  if (p.organization_id) return db.prepare("SELECT logo_url FROM organizations WHERE id = ?").get(p.organization_id)?.logo_url || "";
+  return p.owner_user_id ? db.prepare("SELECT avatar_url FROM user_profiles WHERE user_id = ?").get(p.owner_user_id)?.avatar_url || "" : "";
+}
+
 // First name only for the public page ("Posted by Rahul · Owner").
 export function publicListerName(p) {
   const { name } = listingContact(p);

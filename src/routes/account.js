@@ -399,6 +399,10 @@ router.patch("/me", requireAccount, (req, res) => {
   if (name.length < 2) return fail(res, 400, "Enter your full name.", { fields: { name: "Enter your full name." } });
 
   const p = b.profile || {};
+  const old = db.prepare("SELECT avatar_url, state FROM user_profiles WHERE user_id = ?").get(u.id) || {};
+  // Photo or logo: one of our own stored images, or "" to remove it.
+  const avatar = p.avatarUrl === undefined ? old.avatar_url || "" : String(p.avatarUrl || "");
+  if (avatar && avatar !== old.avatar_url && !/^\/uploads\/[A-Za-z0-9_-]+\.webp$/.test(avatar)) return fail(res, 400, "Upload the photo again.");
   const website = cleanString(p.companyWebsite, 200);
   if (website && !/^https?:\/\/[^\s]+\.[^\s]+$/i.test(website)) {
     return fail(res, 400, "Website must start with http:// or https://", {
@@ -411,9 +415,11 @@ router.patch("/me", requireAccount, (req, res) => {
       `INSERT INTO user_profiles (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING`
     ).run(u.id);
     db.prepare(
-      `UPDATE user_profiles SET city = ?, address = ?, company_name = ?, company_website = ?,
+      `UPDATE user_profiles SET avatar_url = ?, state = ?, city = ?, address = ?, company_name = ?, company_website = ?,
        rera_number = ?, gst_number = ?, about = ?, updated_at = datetime('now') WHERE user_id = ?`
     ).run(
+      avatar,
+      p.state === undefined ? old.state || "" : cleanString(p.state, 60),
       cleanString(p.city, 80),
       cleanString(p.address, 300),
       cleanString(p.companyName, 120),
