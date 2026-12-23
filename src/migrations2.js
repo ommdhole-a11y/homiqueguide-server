@@ -154,4 +154,11 @@ export const PLATFORM_AI_MIGRATIONS = (addColumn) => [
       addColumn(db, "wa_contacts", "chat", "TEXT NOT NULL DEFAULT '[]'");
     },
   },
+  {
+    // The owner answered this person from the WhatsApp app: the bot waits.
+    id: "016_whatsapp_human",
+    up(db) {
+      addColumn(db, "wa_contacts", "human_until", "TEXT NOT NULL DEFAULT ''");
+    },
+  },
 ];

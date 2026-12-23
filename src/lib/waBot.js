@@ -759,6 +759,24 @@ async function answer(msg, from) {
   return findText(c, text);
 }
 
+// A message the owner sent from the WhatsApp Business app: the bot keeps quiet in that chat for a while.
+const HUMAN_HOURS = 12;
+export function humanReplied(to) {
+  const phone = `+${String(to || "").replace(/\D/g, "")}`;
+  if (phone.length < 8) return;
+  cancelLater(phone);
+  db.prepare(`INSERT INTO wa_contacts (phone, last_in_at, name, human_until) VALUES (?, '', '', ?)
+    ON CONFLICT(phone) DO UPDATE SET human_until = excluded.human_until`).run(phone, new Date(Date.now() + HUMAN_HOURS * 3600e3).toISOString());
+}
+// "Menu" or a button brings the bot back.
+function humanTalking(msg, from) {
+  const until = db.prepare("SELECT human_until u FROM wa_contacts WHERE phone = ?").get(from)?.u || "";
+  if (until <= new Date().toISOString()) return false;
+  if (msg.type !== "interactive" && !/^\s*(menu|bot)\s*[.!]*\s*$/i.test(msg.text?.body || "")) return true;
+  db.prepare("UPDATE wa_contacts SET human_until = '' WHERE phone = ?").run(from);
+  return false;
+}
+
 export async function handleMessage(msg, name = "") {
   if (!msg?.id || !db.prepare("INSERT OR IGNORE INTO wa_messages (id) VALUES (?)").run(msg.id).changes) return; // Meta repeats deliveries
   const from = `+${String(msg.from).replace(/\D/g, "")}`;
@@ -767,6 +785,7 @@ export async function handleMessage(msg, name = "") {
   const code = /VERIFY-(\d{6})\b/i.exec(msg.text?.body || "");
   if (code) return void finishPhoneCheck(from, code[1]); // no reply: the website shows the result
   if (["reaction", "unsupported", "system"].includes(msg.type)) return;
+  if (humanTalking(msg, from)) return;
   const today = msg.type === "image" ? 1 : count(from, "wa");
   if (today > DAY_MESSAGES) return void (today === DAY_MESSAGES + 1 && (await sendText(from, `Aaj ke liye bahut messages ho gaye. Kal phir baat karte hain, ya website dekhiye: ${SITE()}`)));
   return enqueue(from, async () => {

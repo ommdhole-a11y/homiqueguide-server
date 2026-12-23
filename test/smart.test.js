@@ -742,3 +742,22 @@ test("RERA result, brochure answers and job times", async () => {
   await backup();
   assert.equal(fs.readdirSync(path.join(dataDir, "backups")).length, 1);
 });
+
+test("WhatsApp bot: only its own number, and quiet while the owner is talking", async () => {
+  const post = async (value) => {
+    const start = outside.length;
+    const raw = JSON.stringify({ entry: [{ changes: [{ value }] }] });
+    const r = await realFetch(base + "/api/public/whatsapp", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Signature-256": "sha256=" + crypto.createHmac("sha256", "app-secret").update(raw).digest("hex") }, body: raw });
+    assert.equal(r.status, 200);
+    await wait(250);
+    return outside.slice(start).filter((o) => o.url.endsWith("/messages")).length;
+  };
+  let n = 0;
+  const said = (body, id = "1") => ({ metadata: { phone_number_id: id }, messages: [{ id: `own-${++n}`, from: "919811100099", type: "text", text: { body } }] });
+  assert.equal(await post(said("hi", "2")), 0, "another number of the app");
+  assert.equal(await post(said("hi")), 1);
+  assert.equal(await post({ metadata: { phone_number_id: "1" }, message_echoes: [{ id: "e1", to: "919811100099", type: "text", text: { body: "Main call karta hoon" } }] }), 0);
+  assert.equal(await post(said("hi")), 0, "the owner is talking");
+  assert.equal(await post(said("menu")), 1, "menu brings the bot back");
+  assert.equal(await post(said("hi")), 1);
+});
