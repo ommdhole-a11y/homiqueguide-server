@@ -18,6 +18,7 @@ const { remindUploads } = await import("../src/lib/waBot.js");
 const w = await import("../src/lib/waCampaign.js");
 const jwt = (await import("jsonwebtoken")).default;
 
+const PAID = { ...DEFAULTS.wa_auto, mode: "paid" };
 let server, base, token;
 const realFetch = globalThis.fetch;
 let sent = [];
@@ -49,7 +50,7 @@ before(async () => {
   assert.ok(r.body.data.every((x) => x.ok), JSON.stringify(r.body));
 });
 after(() => { server.close(); db.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
-beforeEach(() => { resetRateLimits(); sent = []; answer = null; db.exec("DELETE FROM wa_outbox; DELETE FROM wa_optin; DELETE FROM user_views; DELETE FROM package_intents"); setConfig("wa_auto", DEFAULTS.wa_auto); });
+beforeEach(() => { resetRateLimits(); sent = []; answer = null; db.exec("DELETE FROM wa_outbox; DELETE FROM wa_optin; DELETE FROM user_views; DELETE FROM package_intents"); db.exec("DELETE FROM wa_contacts; DELETE FROM wa_usage"); setConfig("wa_auto", PAID); });
 
 async function call(method, url, body, headers = {}) {
   const r = await realFetch(base + url, { method, headers: { "Content-Type": "application/json", "X-HQ-Client": "1", ...headers }, body: body && JSON.stringify(body) });
@@ -179,7 +180,7 @@ test("weekly: right hours, 2 or 3 days, a new text each time, one message a day"
   await w.sendDue(day);
   await w.sendDue(day + HOUR);
   assert.equal(sent.length, 1, u.phone);
-  setConfig("wa_auto", { ...DEFAULTS.wa_auto, perWeek: 2 });
+  setConfig("wa_auto", { ...PAID, perWeek: 2 });
   db.exec("DELETE FROM wa_outbox");
   w.queueWeekly(at(31, 18));
   assert.equal(statusOf("weekly").length, 0);
@@ -211,7 +212,7 @@ test("Excel campaign: numbers cleaned, consent needed, limits hold, reports coun
   assert.equal((await admin("POST", "/campaigns", { ...ask, consent: true, template: "hg_nearby" })).status, 400);
   assert.equal((await call("POST", "/api/admin/whatsapp/campaigns", ask)).status, 401);
   assert.equal((await admin("POST", "/campaigns", { ...ask, consent: true })).body.data.queued, 7);
-  setConfig("wa_auto", { ...DEFAULTS.wa_auto, dailyMax: 4 });
+  setConfig("wa_auto", { ...PAID, dailyMax: 4 });
   await w.sendDue(day);
   await w.sendDue(day);
   assert.equal(sent.length, 4, "stops at the daily limit");
@@ -261,4 +262,43 @@ test("deleting an account removes consent, views and messages", async () => {
   db.prepare("INSERT INTO package_intents VALUES (?, 'seller_boost', ?)").run(u.id, ago(1));
   assert.equal((await u.call("POST", "/api/app/delete-my-data", { confirm: "DELETE" })).status, 200);
   for (const t of ["wa_optin", "wa_outbox", "package_intents"]) assert.equal(db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n, 0, t);
+});
+
+test("free mode: nothing paid, only inside an open chat, bot replies kept", async () => {
+  assert.equal(DEFAULTS.wa_auto.mode, "free");
+  setConfig("wa_auto", DEFAULTS.wa_auto);
+  const u = await signup("owner");
+  const p = property(u.id, { mod: "draft" });
+  w.queueListings(day);
+  await w.sendDue(day);
+  assert.equal(sent.length, 0, "no open chat, nothing goes");
+  const wrote = (h, step = "") => db.prepare("INSERT INTO wa_contacts (phone, last_in_at, step) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET last_in_at = excluded.last_in_at, step = excluded.step").run(u.phone, ago(h), step);
+  wrote(25);
+  await w.sendDue(day);
+  wrote(1, "list");
+  await w.sendDue(day);
+  assert.equal(sent.length, 0, "chat closed, or an upload is going on");
+  wrote(1);
+  db.prepare("INSERT INTO wa_usage (month, sent) VALUES (?, 600) ON CONFLICT(month) DO UPDATE SET sent = 600").run(new Date().toISOString().slice(0, 7));
+  await w.sendDue(day);
+  assert.equal(sent.length, 0, "the rest is for the bot");
+  db.exec("UPDATE wa_usage SET sent = 0");
+  await w.sendDue(day);
+  await w.sendDue(day);
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((m) => m.type !== "template" && !/\{\{/.test(JSON.stringify(m))));
+  assert.match(sent[0].interactive.body.text, /^Namaste Asha/);
+  assert.equal(sent[1].interactive.action.parameters.url, `https://my.homiqueguide.com/properties/${typeof p === "string" ? p : p.id}`);
+  assert.deepEqual([...statusOf("welcome"), ...statusOf("listing")], ["sent", "sent"]);
+});
+
+test("free mode: Excel numbers are sent by hand and remembered", async () => {
+  setConfig("wa_auto", DEFAULTS.wa_auto);
+  const rows = [{ phone: "9822000001", name: "Ravi" }];
+  assert.equal((await admin("POST", "/campaigns", { name: "Expo", template: "hg_week_chai", rows, consent: true, consentNote: "Expo form" })).status, 400);
+  assert.equal((await admin("POST", "/by-hand", { ...rows[0], consentNote: "Expo form" })).status, 400);
+  assert.equal((await admin("POST", "/by-hand", { ...rows[0], consent: true, consentNote: "Expo form" })).status, 201);
+  assert.ok((await admin("POST", "/check", { rows })).body.data.list[0].openedAt);
+  await says("+919822000001", "STOP");
+  assert.equal((await admin("POST", "/by-hand", { ...rows[0], consent: true, consentNote: "Expo form" })).status, 400);
 });

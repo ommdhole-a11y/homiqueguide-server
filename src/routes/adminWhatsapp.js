@@ -3,10 +3,10 @@ import { Router } from "express";
 import db from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { audit } from "../lib/security.js";
-import { cleanString, maskPhone } from "../lib/validate.js";
+import { cleanString, maskPhone, normalizePhone } from "../lib/validate.js";
 import { getConfig, setConfig } from "../lib/config.js";
 import { waReady } from "../lib/whatsapp.js";
-import { TEMPLATES, templates, health, syncMeta, submitTemplates, createCustom, forCampaign, paidUse, readContacts, startCampaign, MAX_ROWS } from "../lib/waCampaign.js";
+import { TEMPLATES, templates, health, syncMeta, submitTemplates, createCustom, forCampaign, paidUse, readContacts, startCampaign, openedByHand, freeMode, freeUse, MAX_ROWS } from "../lib/waCampaign.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -22,7 +22,7 @@ const meta = (fn) => async (req, res) => {
 router.get("/", (_req, res) => {
   const n = (sql, ...a) => db.prepare(sql).get(...a).n;
   res.json({ data: {
-    ready: waReady(), health: health(), settings: getConfig("wa_auto"), use: paidUse(),
+    ready: waReady(), health: health(), settings: { mode: "free", ...getConfig("wa_auto") }, use: paidUse(), free: freeUse(),
     people: n("SELECT COUNT(*) n FROM wa_optin WHERE opted_out_at IS NULL"), stopped: n("SELECT COUNT(*) n FROM wa_optin WHERE opted_out_at IS NOT NULL"),
     waiting: n("SELECT COUNT(*) n FROM wa_outbox WHERE status = 'queued'"),
     kinds: db.prepare("SELECT kind, status, COUNT(*) n FROM wa_outbox WHERE created_at > ? GROUP BY kind, status").all(new Date(Date.now() - 30 * 864e5).toISOString()),
@@ -61,13 +61,23 @@ const tooMany = (req, res) => rowsOf(req).length > MAX_ROWS && res.status(400).j
 router.post("/check", (req, res) => {
   if (tooMany(req, res)) return;
   const r = readContacts(rowsOf(req));
-  res.json({ data: { good: r.good.length, sample: r.good.slice(0, 5), bad: r.bad.slice(0, 20), badCount: r.bad.length, repeated: r.repeated, stopped: r.stopped } });
+  res.json({ data: { good: r.good.length, sample: r.good.slice(0, 5), ...(freeMode() ? { list: r.good } : {}), bad: r.bad.slice(0, 20), badCount: r.bad.length, repeated: r.repeated, stopped: r.stopped } });
+});
+// Free: staff send from their own WhatsApp; we note who was opened.
+router.post("/by-hand", (req, res) => {
+  const note = cleanString(req.body?.consentNote, 200);
+  const phone = normalizePhone(cleanString(req.body?.phone, 30));
+  if (req.body?.consent !== true || note.length < 5) return res.status(400).json({ error: "Confirm that these people agreed, and write where they agreed." });
+  if (!readContacts([{ phone }]).good.length) return res.status(400).json({ error: "This number is not valid, or the person said STOP." });
+  openedByHand({ phone, name: cleanString(req.body?.name, 80), note });
+  res.status(201).json({ data: { ok: true } });
 });
 router.post("/campaigns", (req, res) => {
   if (tooMany(req, res)) return;
   const name = cleanString(req.body?.name, 80);
   const note = cleanString(req.body?.consentNote, 200);
   const template = String(req.body?.template || "");
+  if (freeMode()) return res.status(400).json({ error: "Free mode is on. Bulk sending by the system is paid, so send these from your own WhatsApp." });
   if (name.length < 3) return res.status(400).json({ error: "Give this campaign a name." });
   if (!forCampaign(templates()[template])) return res.status(400).json({ error: "Choose a message that Meta has approved." });
   if (req.body?.consent !== true || note.length < 5) return res.status(400).json({ error: "Confirm that these people agreed, and write where they agreed." });

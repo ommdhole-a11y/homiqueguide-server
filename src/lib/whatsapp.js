@@ -37,7 +37,7 @@ async function send(to, content) {
       const e = (await r.json().catch(() => ({}))).error;
       throw new Error(`HTTP ${r.status}${e?.code ? ` (${e.code})` : ""}`);
     }
-    return true;
+    return (await r.json().catch(() => ({}))).messages?.[0]?.id || true;
   } catch (e) {
     console.error("WhatsApp send failed:", e.message);
     return false;
@@ -83,6 +83,11 @@ export const sendButtons = (to, body, buttons, image = "") => send(to, {
     action: { buttons: buttons.slice(0, 3).map(([id, label]) => ({ type: "reply", reply: { id, title: cut(label, 20) } })) },
   },
 });
+// A text with one link button. Free inside an open chat; needs no approval.
+export const sendLink = (to, body, label, url, footer) => send(to, url ? {
+  type: "interactive",
+  interactive: { type: "cta_url", body: { text: cut(body, 1024) }, footer: { text: footer }, action: { name: "cta_url", parameters: { display_text: cut(label, 20), url } } },
+} : { type: "text", text: { body: `${body}\n\n${footer}`, preview_url: false } });
 // A list of up to ten choices: [[id, label, small text]].
 export const sendList = (to, body, button, rows) => send(to, {
   type: "interactive",
@@ -92,11 +97,15 @@ export const sendList = (to, body, button, rows) => send(to, {
   },
 });
 
+// They wrote to us in the last 24 hours, so a reply is free.
+export function chatOpen(phone, now = Date.now()) {
+  const at = phone && db.prepare("SELECT last_in_at FROM wa_contacts WHERE phone = ?").get(phone)?.last_in_at;
+  return Boolean(at) && now - Date.parse(at) < 23.5 * 3600_000;
+}
 // News for someone who wrote to us in the last 24 hours. Outside that window
 // WhatsApp allows only paid templates, so nothing is sent.
 export function sendIfOpen(phone, body) {
-  const at = phone && db.prepare("SELECT last_in_at FROM wa_contacts WHERE phone = ?").get(phone)?.last_in_at;
-  return at && Date.now() - Date.parse(at) < 23.5 * 3600_000 && waSent() < waLimits().soft ? sendText(phone, body) : Promise.resolve(false);
+  return chatOpen(phone) && waSent() < waLimits().soft ? sendText(phone, body) : Promise.resolve(false);
 }
 
 // A photo or voice note someone sent us.

@@ -1,15 +1,16 @@
 // WhatsApp messages we start ourselves: welcome, unfinished listing or package,
 // homes near one they viewed, the weekly messages and staff campaigns.
 //
-// Meta's rules shape this file: only people who agreed get a message (wa_optin),
-// only approved templates can be sent, and every delivered one is paid for. So
-// each message waits in wa_outbox and is checked again just before it goes.
+// Only people who agreed get a message (wa_optin). In free mode, the default, it
+// goes only inside a chat they opened in the last 24 hours and costs nothing. In
+// paid mode it is an approved template that Meta charges for. Each message waits
+// in wa_outbox and is checked again just before it goes.
 import { nanoid } from "nanoid";
 import db from "../db.js";
 import { getConfig } from "./config.js";
 import { inr } from "./alerts.js";
 import { cleanString, normalizePhone } from "./validate.js";
-import { SITE, DASH, waReady, sendTemplate, graphCall } from "./whatsapp.js";
+import { SITE, DASH, waReady, waSent, waLimits, chatOpen, sendLink, sendTemplate, graphCall } from "./whatsapp.js";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -23,6 +24,8 @@ const indian = (phone) => /^\+91[6-9]\d{9}$/.test(phone || "");
 // ------------------------------------------------ templates
 
 export const STOP_LABEL = "Updates band karo";
+const FOOTER = "HomiqueGuide. Band karne ke liye STOP likhiye.";
+export const freeMode = () => getConfig("wa_auto").mode !== "paid";
 // {{1}} is always the first name. Meta does not allow a variable at either end.
 const week = (body, label, url, who = "all") => ({ body, url: [label, url], who, weekly: true });
 export const TEMPLATES = () => ({
@@ -59,7 +62,7 @@ function toMeta(name, t) {
     name, language: "en", category: "MARKETING",
     components: [
       { type: "BODY", text: t.body, ...(n ? { example: { body_text: [ex.slice(0, n)] } } : {}) },
-      { type: "FOOTER", text: "HomiqueGuide. Band karne ke liye STOP likhiye." },
+      { type: "FOOTER", text: FOOTER },
       { type: "BUTTONS", buttons: [
         ...(url ? [{ type: "URL", text: label, url, ...(vars(url) ? { example: [url.replace("{{1}}", ex[n])] } : {}) }] : []),
         ...(t.menu ? [{ type: "QUICK_REPLY", text: "Menu" }] : []),
@@ -215,7 +218,7 @@ export function queueWeekly(now) {
   const t = ist(now);
   if (!SLOTS.slice(0, getConfig("wa_auto").perWeek).some(([d, h]) => t.getUTCDay() === d && t.getUTCHours() === h)) return;
   const ref = t.toISOString().slice(0, 10);
-  const all = Object.entries(TEMPLATES()).filter(([name, x]) => x.weekly && templates()[name]?.status === "APPROVED");
+  const all = Object.entries(TEMPLATES()).filter(([name, x]) => x.weekly && (freeMode() || templates()[name]?.status === "APPROVED"));
   for (const u of db.prepare(`SELECT u.id, u.phone, u.name FROM users u ${AGREED} WHERE ${OK_USER}`).all()) {
     // Someone who opened none of the last eight is left alone: it costs money and hurts the number's rating.
     const last = db.prepare("SELECT status FROM wa_outbox WHERE phone = ? AND kind = 'weekly' AND status IN ('delivered','read') ORDER BY id DESC LIMIT 8").all(u.phone);
@@ -243,12 +246,30 @@ const sentSince = (at) => db.prepare(`SELECT COUNT(*) n FROM wa_outbox WHERE sta
 const monthStart = (now) => iso(Date.parse(`${ist(now).toISOString().slice(0, 7)}-01T00:00:00Z`) - 5.5 * HOUR);
 export const paidUse = (now = Date.now()) => ({ day: sentSince(iso(now - DAY)), month: sentSince(monthStart(now)) });
 
+// Free mode: the same words as an ordinary reply. The rest of the month's free
+// replies are kept for people who ask the bot something.
+export const freeUse = () => ({ used: waSent(), limit: waLimits().limit, ours: Math.floor(waLimits().limit * 0.6) });
+const fill = (s, values) => s.replace(/\{\{(\d+)\}\}/g, (_, n) => values[n - 1] ?? "");
+async function sendFree(m) {
+  const t = TEMPLATES()[m.template];
+  const body = t?.body || templates()[m.template]?.body;
+  const url = t?.url?.[1] || templates()[m.template]?.url || "";
+  const id = body && (await sendLink(m.phone, fill(body, JSON.parse(m.params)), t?.url?.[0] || "Dekhiye", fill(url, [encodeURIComponent(m.url)]), FOOTER));
+  return id ? { id: String(id) } : { error: "Could not be sent" };
+}
+// Not in the middle of a talk with the bot or an upload.
+const quiet = (phone, kind, now) => {
+  const c = db.prepare("SELECT step, last_in_at FROM wa_contacts WHERE phone = ?").get(phone);
+  return !c.step && (kind === "welcome" || now - Date.parse(c.last_in_at) > 10 * 60_000);
+};
+
 const PAYMENT = 131042;
 const SLOW_DOWN = [4, 80007, 130429, 131048, 131056, 133016];
 export async function sendDue(now = Date.now(), batch = 20) {
   db.prepare("UPDATE wa_outbox SET status = 'expired', error = 'Could not be sent in time' WHERE status = 'queued' AND expires_at < ?").run(iso(now));
   const cfg = getConfig("wa_auto");
-  if (!health().ready) return 0;
+  const free = freeMode();
+  if (!free && !health().ready) return 0;
   const hour = ist(now).getUTCHours();
   const awake = hour >= 9 && hour < 20;
   const known = templates();
@@ -258,7 +279,7 @@ export async function sendDue(now = Date.now(), batch = 20) {
   // The welcome may go at any hour: the person signed up a minute ago.
   for (const m of waiting) {
     if (rows.length >= batch) break;
-    if ((!awake && m.kind !== "welcome") || known[m.template]?.status !== "APPROVED" || (m.kind in cfg && !cfg[m.kind])) continue;
+    if ((!awake && m.kind !== "welcome") || (free ? !chatOpen(m.phone, now) || !quiet(m.phone, m.kind, now) : known[m.template]?.status !== "APPROVED") || (m.kind in cfg && !cfg[m.kind])) continue;
     if (db.prepare("SELECT 1 FROM wa_contacts WHERE phone = ? AND human_until > ?").get(m.phone, iso(now))) continue; // the owner is chatting
     if (m.kind !== "welcome") {
       const mine = (since) => db.prepare(`SELECT COUNT(*) n FROM wa_outbox WHERE phone = ? AND kind <> 'welcome' AND status IN ${SENT} AND sent_at > ?`).get(m.phone, iso(now - since)).n;
@@ -269,14 +290,14 @@ export async function sendDue(now = Date.now(), batch = 20) {
   const done = db.prepare("UPDATE wa_outbox SET status = ?, error = ?, wamid = ? WHERE id = ?");
   for (const m of rows) {
     const use = paidUse(now);
-    if (use.day >= cfg.dailyMax || use.month >= cfg.monthlyMax) break;
+    if (free ? waSent() >= freeUse().ours : use.day >= cfg.dailyMax || use.month >= cfg.monthlyMax) break;
     if (!optedIn(m.phone) || !stillFits(m)) {
       done.run("cancelled", "No longer needed", "", m.id);
       continue;
     }
     // Marked first: after a crash it is never sent twice.
     if (!db.prepare("UPDATE wa_outbox SET status = 'sending', sent_at = ? WHERE id = ? AND status = 'queued'").run(iso(now), m.id).changes) continue;
-    const r = await sendTemplate(m.phone, m.template, JSON.parse(m.params), m.url);
+    const r = free ? await sendFree(m) : await sendTemplate(m.phone, m.template, JSON.parse(m.params), m.url);
     if (r.id) {
       // The delivery report can arrive before this line.
       db.prepare("UPDATE wa_outbox SET status = CASE status WHEN 'sending' THEN 'sent' ELSE status END, wamid = ? WHERE id = ?").run(r.id, m.id);
@@ -326,6 +347,15 @@ export async function runWhatsApp(now = Date.now()) {
   }
 }
 
+// ------------------------------------------------ sent by hand (free)
+
+// Staff open each chat in their own WhatsApp and press send there.
+const byHand = (phone) => db.prepare("SELECT MAX(sent_at) at FROM wa_outbox WHERE phone = ? AND kind = 'manual'").get(phone).at;
+export function openedByHand({ phone, name, note }) {
+  if (!optedIn(phone)) optIn(phone, { name, source: "import", note });
+  db.prepare("INSERT INTO wa_outbox (kind, rank, phone, ref, template, params, status, created_at, expires_at, sent_at) VALUES ('manual', 9, ?, ?, 'by_hand', '[]', 'opened', ?, ?, ?)").run(phone, nanoid(), iso(), iso(), iso());
+}
+
 // ------------------------------------------------ campaigns from the admin panel
 
 export const MAX_ROWS = 5000;
@@ -341,7 +371,7 @@ export function readContacts(rows) {
     if (db.prepare("SELECT 1 FROM wa_optin WHERE phone = ? AND opted_out_at IS NOT NULL").get(phone)) return void stopped++;
     good.set(phone, cleanString(r?.name, 80));
   });
-  return { good: [...good].map(([phone, name]) => ({ phone, name })), bad, repeated, stopped };
+  return { good: [...good].map(([phone, name]) => ({ phone, name, openedAt: byHand(phone) || "" })), bad, repeated, stopped };
 }
 export function startCampaign({ name, template, rows, note, by }) {
   const { good, ...skipped } = readContacts(rows);
