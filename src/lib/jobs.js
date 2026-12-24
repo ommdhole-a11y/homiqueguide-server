@@ -11,6 +11,7 @@ import { refreshAmenities, refreshSummaries } from "./locality.js";
 import { embedListings } from "./search.js";
 import { runPackages } from "./plans.js";
 import { cleanFlows } from "./waBot.js";
+import { runIndexNow } from "./indexNow.js";
 
 export function rebuildAll() {
   rebuildStats();
@@ -27,7 +28,7 @@ export async function backup() {
 }
 
 const JOBS = {
-  hourly: [["alerts", runAlerts], ["packages", runPackages]],
+  hourly: [["alerts", runAlerts], ["packages", runPackages], ["search engines", runIndexNow]],
   nightly: [
     ["backup", backup], ["photo hashes", () => hashOldPhotos()], ["prices and trust", rebuildAll],
     ["brokers", () => db.prepare("SELECT DISTINCT owner_user_id AS id FROM properties WHERE owner_user_id IS NOT NULL").all().forEach((u) => checkBroker(u.id))],
