@@ -17,6 +17,7 @@ Object.assign(process.env, { WA_PHONE_ID: "1", WA_TOKEN: "t", WA_APP_SECRET: "ap
 
 const { default: db } = await import("../src/db.js");
 const { createApp } = await import("../src/app.js");
+const { factProblems } = await import("../src/lib/moderation.js");
 const { resetRateLimits } = await import("../src/lib/security.js");
 const bcrypt = (await import("bcryptjs")).default;
 const jwt = (await import("jsonwebtoken")).default;
@@ -802,4 +803,14 @@ test("a listing keeps its approvals, state and tenants, and shows up near its ci
   assert.equal(hit.approvals[0].short, "NMRDA");
   assert.ok(!(await c.call("GET", "/api/public/india/nearby?city=pune&km=40")).body.data.items.some((p) => p.id === id));
   db.prepare("DELETE FROM properties WHERE id = ?").run(id);
+});
+
+test("a sale at a rent-like price or a title with another BHK is sent back to the lister", async () => {
+  const flat = { title: "3 BHK flat in Bhopal", purpose: "sale", price: 4500000, bhk: 3 };
+  assert.deepEqual(factProblems(flat), []);
+  assert.match(factProblems({ ...flat, price: 10000 })[0], /price/i);
+  assert.match(factProblems({ ...flat, bhk: 2 })[0], /3 BHK but the details say 2 BHK/);
+  assert.deepEqual(factProblems({ ...flat, purpose: "rent", price: 10000 }), []);
+  assert.deepEqual(factProblems({ title: "2.5 BHK flat in Pune", purpose: "sale", price: 9e6, bhk: 2.5 }), []);
+  assert.deepEqual(factProblems({ title: "Plot for sale in Nagpur", purpose: "sale", price: 2e6, bhk: null }), []);
 });

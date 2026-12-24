@@ -24,10 +24,20 @@ export function textProblems(p) {
   ].filter(Boolean);
 }
 
+// Details that contradict each other, such as a rent typed as the sale price.
+const MIN_SALE_PRICE = 50000;
+export function factProblems(p) {
+  const named = /(\d+(?:\.\d+)?)\s*-?\s*bhk/i.exec(digits(p.title || ""));
+  return [
+    p.purpose === "sale" && p.price > 0 && p.price < MIN_SALE_PRICE && "Check the price: it is too low for a property on sale. Enter the full price, or change the listing to rent.",
+    p.purpose !== "project" && named && p.bhk != null && Math.floor(Number(named[1])) !== Math.floor(p.bhk) && `The title says ${named[1]} BHK but the details say ${p.bhk} BHK. Make them the same.`,
+  ].filter(Boolean);
+}
+
 // Sends a draft for review. Returns { missing }: empty when it was sent.
 export function submitForReview(id, actorId, req = null) {
   const full = fillAutoText(db.prepare("SELECT * FROM properties WHERE id = ?").get(id));
-  const missing = [...missingForSubmit(full), ...textProblems(full)];
+  const missing = [...missingForSubmit(full), ...textProblems(full), ...factProblems(full)];
   if (missing.length) return { missing };
   db.prepare(
     "UPDATE properties SET moderation_status = 'pending', submitted_at = datetime('now'), moderation_note = '', status = 'Draft', updated_at = datetime('now') WHERE id = ?"
