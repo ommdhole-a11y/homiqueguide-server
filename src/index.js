@@ -19,7 +19,7 @@ if (userCount === 0) {
 }
 
 const port = Number(process.env.PORT) || 4000;
-createApp().listen(port, () => {
+const server = createApp().listen(port, () => {
   console.log(`HomiqueGuide API running on http://localhost:${port}`);
   const sweep = () => optimizeUploads().catch((e) => console.error("Upload optimisation failed:", e.message));
   sweep();
@@ -43,3 +43,22 @@ createApp().listen(port, () => {
     remindUploads().catch((e) => console.error("WhatsApp reminder failed:", e.message));
   }, 60_000).unref();
 });
+
+// A request has two minutes to arrive in full (photo uploads on slow phones).
+server.requestTimeout = 120_000;
+
+// On a restart, finish the requests already running, then close the database.
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  const end = () => {
+    try { db.close(); } catch { /* already closed */ }
+    process.exit(0);
+  };
+  server.close(end);
+  server.closeIdleConnections();
+  setTimeout(end, 1200).unref(); // PM2 kills the process after 1.6 s
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

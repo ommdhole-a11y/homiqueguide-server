@@ -5,7 +5,7 @@
 // Every write needs the X-HQ-Client header (see requireClientHeader).
 
 import { Router } from "express";
-import bcrypt from "bcryptjs";
+import { checkPassword, hashPassword, pretendCheck, upgradeHash } from "../lib/passwords.js";
 import crypto from "crypto";
 import { nanoid } from "nanoid";
 import db from "../db.js";
@@ -58,7 +58,6 @@ const router = Router();
 router.use(requireClientHeader);
 router.use(loadAccount);
 
-const BCRYPT_ROUNDS = 12;
 const MIN = 60_000;
 // Welcome mail runs after the response; a mail failure never blocks signup.
 function welcome(user, method) {
@@ -73,9 +72,6 @@ const ACCOUNT_TYPE_LABELS = { buyer: "Buyer", tenant: "Tenant", owner: "Owner", 
 const dashboardUrl = () => (process.env.DASHBOARD_URL || "http://localhost:5174").replace(/\/$/, "");
 const googleConfigured = () =>
   Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI);
-
-// Burns time like a real bcrypt check so unknown emails answer as slowly as known ones.
-const DUMMY_HASH = bcrypt.hashSync("not-a-real-password", 10);
 
 const fail = (res, status, error, extra = {}) => res.status(status).json({ error, ...extra });
 
@@ -272,7 +268,7 @@ router.post("/register", limitRegister, async (req, res) => {
     });
   }
 
-  const passwordHash = await bcrypt.hash(String(b.password), BCRYPT_ROUNDS);
+  const passwordHash = await hashPassword(b.password);
   let user;
   try {
     user = createAccount({ name, email, phone, passwordHash, accountType, phoneVerified, emailVerified, company });
@@ -301,20 +297,21 @@ router.post("/login", limitAuth, async (req, res) => {
 
   const user = getUserByEmail(email);
   if (!user || user.role !== "member" || !user.password_hash) {
-    await bcrypt.compare(password, DUMMY_HASH);
+    await pretendCheck(password);
     audit(req, "account.login_failed", { meta: { email } });
     return fail(res, 401, invalid);
   }
   if (isLocked(user)) {
     return fail(res, 423, "Too many failed attempts. Try again in 15 minutes or reset your password.");
   }
-  if (!(await bcrypt.compare(password, user.password_hash))) {
+  if (!(await checkPassword(password, user.password_hash))) {
     recordFailedLogin(user);
     audit(req, "account.login_failed", { actorId: user.id });
     return fail(res, 401, invalid);
   }
   if (user.status !== "active") return fail(res, 403, "This account is not active. Contact support.");
 
+  await upgradeHash(db, user, password);
   createSession(req, res, user.id, Boolean(req.body?.remember));
   audit(req, "account.login", { actorId: user.id, meta: { method: "password" } });
   res.json({ data: mapAccount(getUserById(user.id)) });
@@ -462,13 +459,13 @@ router.post("/me/phone", requireAccount, limitAuth, (req, res) => {
 router.post("/password/change", requireAccount, limitAuth, async (req, res) => {
   const u = req.account;
   const next = String(req.body?.newPassword || "");
-  if (u.password_hash && !(await bcrypt.compare(String(req.body?.currentPassword || ""), u.password_hash))) {
+  if (u.password_hash && !(await checkPassword(req.body?.currentPassword || "", u.password_hash))) {
     return fail(res, 400, "Current password is incorrect.", { fields: { currentPassword: "Incorrect password." } });
   }
   const problem = passwordProblem(next);
   if (problem) return fail(res, 400, problem, { fields: { newPassword: problem } });
   db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(
-    await bcrypt.hash(next, BCRYPT_ROUNDS),
+    await hashPassword(next),
     u.id
   );
   // Sign out every other device after a password change.
@@ -567,7 +564,7 @@ router.post("/password/reset", limitForgot, async (req, res) => {
 
   db.prepare(
     "UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?"
-  ).run(await bcrypt.hash(String(b.password), BCRYPT_ROUNDS), user.id);
+  ).run(await hashPassword(b.password), user.id);
   revokeAllSessions(user.id);
   audit(req, "account.password_reset", { actorId: user.id });
   res.json({ success: true, message: "Your password has been changed. Log in with the new password." });

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../db.js";
-import { mapProperty, mapFaq, mapSeoPage, mapSettings, mapBanner } from "../mappers.js";
+import { mapProperties, mapProperty, mapFaq, mapSeoPage, mapSettings, mapBanner } from "../mappers.js";
 import { normalizeRegion } from "../middleware/auth.js";
 import { createLead } from "./leads.js";
 import crypto from "crypto";
@@ -28,18 +28,16 @@ function requireRegion(req, res, next) {
   next();
 }
 
+// Live listings only. Everything by default; ?limit=20&page=2 gives one page.
 router.get("/:region/properties", requireRegion, (req, res) => {
-  const includeAll = req.query.all === "true";
-  const rows = includeAll
-    ? db
-        .prepare("SELECT * FROM properties WHERE region = ? AND deleted_at IS NULL ORDER BY updated_at DESC")
-        .all(req.region)
-    : db
-        .prepare(
-          "SELECT * FROM properties WHERE region = ? AND status = 'Active' AND deleted_at IS NULL ORDER BY (featured_until IS NOT NULL AND featured_until > strftime('%Y-%m-%dT%H:%M:%fZ','now')) DESC, updated_at DESC"
-        )
-        .all(req.region);
-  res.json({ data: rows.map(mapProperty) });
+  const from = "FROM properties WHERE region = ? AND status = 'Active' AND deleted_at IS NULL";
+  const total = db.prepare(`SELECT COUNT(*) AS n ${from}`).get(req.region).n;
+  const limit = req.query.limit === undefined ? -1 : Math.min(100, Math.max(1, Math.trunc(Number(req.query.limit)) || 20));
+  const page = Math.min(1e6, Math.max(1, Math.trunc(Number(req.query.page)) || 1));
+  const rows = db
+    .prepare(`SELECT * ${from} ORDER BY (featured_until IS NOT NULL AND featured_until > strftime('%Y-%m-%dT%H:%M:%fZ','now')) DESC, updated_at DESC, id LIMIT ? OFFSET ?`)
+    .all(req.region, limit, limit < 0 ? 0 : (page - 1) * limit);
+  res.json({ data: mapProperties(rows), total, ...(limit < 0 ? {} : { page, limit }) });
 });
 
 router.get("/:region/properties/:slug", requireRegion, (req, res) => {
@@ -85,7 +83,8 @@ router.get("/:region/settings", requireRegion, (req, res) => {
   res.json({ data: mapSettings(row) });
 });
 
-router.post("/:region/leads", requireRegion, (req, res) => {
+const limitLead = rateLimit({ name: "public-lead", limit: 20, windowMs: 60 * 60_000 });
+router.post("/:region/leads", requireRegion, limitLead, (req, res) => {
   const body = req.body || {};
   const subject = String(body.subject || "").toLowerCase();
   let interest = body.interest;

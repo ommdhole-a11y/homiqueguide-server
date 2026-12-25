@@ -3,7 +3,7 @@
 import { Router } from "express";
 import crypto from "crypto";
 import db from "../db.js";
-import { mapProperty } from "../mappers.js";
+import { mapProperties } from "../mappers.js";
 import { rateLimit, clientIp, isTrustedServer } from "../lib/security.js";
 import { loadAccount } from "../lib/accounts.js";
 import { smartSearch } from "../lib/search.js";
@@ -31,7 +31,7 @@ router.get("/india/search", limitSearch, async (req, res) => {
   const q = String(req.query.q || "").slice(0, 300);
   const { city, purpose, category, bhk, maxPrice, minPrice, minTrust, sort } = req.query;
   const r = await smartSearch(q, { city, purpose, category, bhk, maxPrice, minPrice, minTrust, sort }, { limit: 60 });
-  res.json({ data: r.items.map(({ p, matched }) => ({ ...mapProperty(p), matched })), total: r.total, filters: r.filters, relaxed: r.relaxed });
+  res.json({ data: mapProperties(r.items.map((i) => i.p)).map((p, i) => ({ ...p, matched: r.items[i].matched })), total: r.total, filters: r.filters, relaxed: r.relaxed });
 });
 
 router.post("/india/assistant", loadAccount, async (req, res) => {
@@ -87,7 +87,7 @@ router.get("/india/localities", (_req, res) => res.json({ data: localities().map
 router.get("/india/localities/:city/:slug", (req, res) => {
   const d = findLocality(req.params.city, req.params.slug, String(req.query.combo || ""));
   if (!d) return res.status(404).json({ error: "Locality not found." });
-  res.json({ data: { ...d, rows: undefined, properties: d.rows.slice(0, 30).map(mapProperty) } });
+  res.json({ data: { ...d, rows: undefined, properties: mapProperties(d.rows.slice(0, 30)) } });
 });
 
 router.get("/india/finance-config", (_req, res) => res.json({ data: { stampDuty: getConfig("stamp_duty"), bankRates: getConfig("bank_rates") } }));

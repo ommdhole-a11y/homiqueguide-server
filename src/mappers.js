@@ -4,12 +4,20 @@ import { readApprovals, reraName } from "./lib/approvals.js";
 import { findCity, pointOf } from "./lib/geo.js";
 import { listerPhoto, listingContact, publicListerName } from "./lib/listingContact.js";
 
-const mediaStmt = () =>
-  db.prepare("SELECT kind, url, caption FROM property_media WHERE property_id = ? ORDER BY sort_order, created_at");
+const mediaOf = (ids) =>
+  db.prepare(`SELECT property_id, kind, url, caption FROM property_media WHERE property_id IN (${ids.map(() => "?").join(",")}) ORDER BY sort_order, created_at`).all(...ids);
 
-export function mapProperty(row) {
+// A list of listings: their photos are read together, not one query per listing.
+export function mapProperties(rows) {
+  const byId = new Map(rows.map((r) => [r.id, []]));
+  const ids = [...byId.keys()];
+  for (let i = 0; i < ids.length; i += 500) for (const m of mediaOf(ids.slice(i, i + 500))) byId.get(m.property_id).push(m);
+  return rows.map((r) => mapProperty(r, { media: byId.get(r.id) }));
+}
+
+export function mapProperty(row, { media = row ? mediaOf([row.id]) : [] } = {}) {
   if (!row) return null;
-  const media = row.owner_user_id || row.organization_id || row.cover_url ? mediaStmt().all(row.id) : [];
+  const contact = listingContact(row);
   // Alt text is built from the listing details (lib/seo.js) plus the caption.
   const images = media
     .filter((m) => m.kind === "image")
@@ -99,9 +107,9 @@ export function mapProperty(row) {
     listedBy: row.listed_by || "admin",
     ownerListing: Boolean(row.owner_user_id || row.organization_id),
     // Never the number itself: buyers get it from the contact endpoint.
-    listerName: publicListerName(row),
+    listerName: publicListerName(row, contact),
     listerPhoto: listerPhoto(row),
-    canCall: Boolean(listingContact(row).phone),
+    canCall: Boolean(contact.phone),
     moderationStatus: row.moderation_status || "approved",
     trustScore: row.trust_score || 0,
     priceLabel: row.price_label || "",

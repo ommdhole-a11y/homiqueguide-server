@@ -23,6 +23,7 @@ import publicPlacesRoutes from "./routes/publicPlaces.js";
 import adminSmartRoutes from "./routes/adminSmart.js";
 import adminWhatsappRoutes from "./routes/adminWhatsapp.js";
 import { securityHeaders, rateLimit, isProduction, isTrustedServer } from "./lib/security.js";
+import { logLine, requestMetrics } from "./lib/metrics.js";
 
 export function createApp() {
   const app = express();
@@ -35,6 +36,7 @@ export function createApp() {
     .map((o) => o.trim())
     .filter(Boolean);
 
+  app.use(requestMetrics);
   app.use(securityHeaders);
   app.use(
     cors({
@@ -55,7 +57,9 @@ export function createApp() {
   // Broad per-IP ceiling for the whole API; tighter limits sit on auth routes.
   app.use("/api", rateLimit({ name: "api", limit: 600, windowMs: 60_000, skip: isTrustedServer }));
 
+  // Also reads the database, so a deploy that cannot open it counts as failed.
   app.get("/api/health", (_req, res) => {
+    db.prepare("SELECT 1 FROM users LIMIT 1").get();
     res.json({ ok: true, service: "homiqueguide-server", regions: ["India", "UK", "US"] });
   });
 
@@ -112,11 +116,11 @@ export function createApp() {
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Never leak internal error text to clients; it goes to the server log.
-  app.use((err, _req, res, _next) => {
+  app.use((err, req, res, _next) => {
     if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON body." });
     if (err?.type === "entity.too.large") return res.status(413).json({ error: "Request is too large." });
     const status = Number(err?.status) >= 400 && Number(err?.status) < 500 ? Number(err.status) : 500;
-    if (status === 500) console.error(err);
+    if (status === 500) logLine("error", err?.message || "Unknown error", { id: req.id, stack: err?.stack });
     res.status(status).json({ error: status === 500 ? "Something went wrong. Please try again." : err.message });
   });
 

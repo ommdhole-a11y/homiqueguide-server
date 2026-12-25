@@ -1,7 +1,7 @@
 // Live listings around a point, nearest first. Used by the map, the city
 // pages and every "near you" row on the site.
 import db from "../db.js";
-import { mapProperty } from "../mappers.js";
+import { mapProperties } from "../mappers.js";
 import { km, pointOf } from "./geo.js";
 
 const FILTER = {
@@ -15,5 +15,6 @@ export function nearby({ lat, lon, radius = 0, show = "", limit = 60 }) {
   const fresh = (p) => Boolean(p.featured_until && p.featured_until > new Date().toISOString());
   // Homes in the same town count as equally near, so a featured one can lead.
   list.sort((a, b) => Math.floor(a.d / 25) - Math.floor(b.d / 25) || fresh(b.p) - fresh(a.p) || a.d - b.d);
-  return { total: list.length, items: list.slice(0, limit).map(({ p, d }) => ({ ...mapProperty(p), distanceKm: Math.round(d * 10) / 10 })) };
+  const page = list.slice(0, limit);
+  return { total: list.length, items: mapProperties(page.map(({ p }) => p)).map((p, i) => ({ ...p, distanceKm: Math.round(page[i].d * 10) / 10 })) };
 }

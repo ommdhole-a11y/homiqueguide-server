@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { nanoid } from "nanoid";
 import db from "../db.js";
-import { mapProperty } from "../mappers.js";
+import { mapProperties, mapProperty } from "../mappers.js";
 import { requireAuth, normalizeRegion } from "../middleware/auth.js";
 
 const router = Router();
@@ -19,7 +19,7 @@ router.get("/", requireAuth, (req, res) => {
   const rows = region
     ? db.prepare("SELECT * FROM properties WHERE region = ? AND deleted_at IS NULL ORDER BY updated_at DESC").all(region)
     : db.prepare("SELECT * FROM properties WHERE deleted_at IS NULL ORDER BY updated_at DESC").all();
-  res.json({ data: rows.map(mapProperty) });
+  res.json({ data: mapProperties(rows) });
 });
 
 router.get("/:id", requireAuth, (req, res) => {

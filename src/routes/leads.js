@@ -166,6 +166,12 @@ export function createLead({ name, email, phone, interest, region, message, sour
     ? String(interest).toLowerCase()
     : "buying";
 
+  // The same form sent twice (double tap, retry on a slow network) is one lead.
+  const twin = db
+    .prepare("SELECT * FROM leads WHERE email = ? AND name = ? AND phone = ? AND region = ? AND message = ? AND source = ? AND deleted_at IS NULL AND created_at >= datetime('now', '-10 minutes') LIMIT 1")
+    .get(String(email), String(name), String(phone || ""), normalizedRegion, String(message || ""), String(source || "contact"));
+  if (twin) return { data: mapLead(twin) };
+
   const id = nanoid();
   db.prepare(`
     INSERT INTO leads (id, name, email, phone, interest, region, status, message, source, date)

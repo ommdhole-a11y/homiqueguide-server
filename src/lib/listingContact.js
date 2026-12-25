@@ -24,8 +24,7 @@ export function listerPhoto(p) {
 }
 
 // First name only for the public page ("Posted by Rahul · Owner").
-export function publicListerName(p) {
-  const { name } = listingContact(p);
+export function publicListerName(p, { name } = listingContact(p)) {
   if (!name) return "";
   if (p.contact_name || p.organization_id || (!p.owner_user_id && !p.organization_id)) return name;
   return name.split(/\s+/)[0];

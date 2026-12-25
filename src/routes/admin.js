@@ -6,6 +6,7 @@ import { Router } from "express";
 import db from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { audit } from "../lib/security.js";
+import { metrics } from "../lib/metrics.js";
 import { revokeAllSessions } from "../lib/accounts.js";
 import { mapListing } from "../lib/properties.js";
 import { notify } from "../lib/notify.js";
@@ -17,6 +18,9 @@ router.use(requireAuth);
 
 const oneOf = (v, list) => (list.includes(v) ? v : null);
 const clip = (v, n) => String(v ?? "").trim().slice(0, n);
+
+// How fast the API answers (p50, p95) and what fails, since it last started.
+router.get("/metrics", (_req, res) => res.json({ data: metrics() }));
 
 router.get("/overview", (_req, res) => {
   const count = (sql, ...a) => db.prepare(sql).get(...a).n;

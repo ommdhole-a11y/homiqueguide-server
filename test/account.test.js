@@ -218,7 +218,7 @@ test("registration creates a session, hashes the password and blocks duplicates"
   assert.ok(c.cookie.startsWith("hq_session="));
 
   const row = db.prepare("SELECT password_hash, phone FROM users WHERE id = ?").get(r.body.data.id);
-  assert.ok(row.password_hash.startsWith("$2"), "bcrypt hash stored");
+  assert.ok(row.password_hash.startsWith("$argon2id$"), "Argon2id hash stored");
   assert.equal(row.phone, `+91${phone}`);
 
   const me = await c.call("GET", "/api/account/me");
