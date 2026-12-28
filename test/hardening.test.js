@@ -90,3 +90,25 @@ test("timings: percentiles, staff only, and no addresses in route names", async 
   assert.ok(m.routes.some((r) => r.route === "GET /api/public/:region/properties/:slug" || r.route === "GET /api/public/India/properties/:slug" || r.route.endsWith("/:region/properties/:slug")));
   assert.ok(!JSON.stringify(m.routes).includes("home-1"));
 });
+
+test("staff change their own password; other sessions end", async () => {
+  const bcrypt = (await import("bcryptjs")).default;
+  db.prepare("INSERT INTO users (id, name, email, password_hash, role) VALUES ('pwadmin', 'Staff', 'pw@test.dev', ?, 'admin')").run(bcrypt.hashSync("OldPass123", 4));
+  const call = async (path, body, token) => {
+    const r = await fetch(base + "/api/auth" + path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  const login = (password) => call("/login", { email: "pw@test.dev", password });
+  const one = (await login("OldPass123")).body.token;
+  const two = (await login("OldPass123")).body.token;
+  assert.equal((await call("/me", null, one)).status, 200, "still signed in after the hash upgrade");
+  assert.equal((await call("/password", { currentPassword: "OldPass123", newPassword: "NewPass12345" })).status, 401);
+  assert.ok((await call("/password", { currentPassword: "wrong", newPassword: "NewPass12345" }, one)).body.fields.currentPassword);
+  assert.ok((await call("/password", { currentPassword: "OldPass123", newPassword: "short1" }, one)).body.fields.newPassword);
+  const ok = await call("/password", { currentPassword: "OldPass123", newPassword: "NewPass12345" }, one);
+  assert.equal(ok.status, 200);
+  assert.equal((await call("/me", null, ok.body.token)).status, 200);
+  assert.equal((await call("/me", null, two)).status, 401, "the other device is signed out");
+  assert.equal((await login("OldPass123")).status, 401);
+  assert.equal((await login("NewPass12345")).status, 200);
+});
