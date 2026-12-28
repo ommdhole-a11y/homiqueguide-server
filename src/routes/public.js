@@ -14,7 +14,7 @@ import { optedIn, sawProperty } from "../lib/waCampaign.js";
 import { shareImage } from "../lib/shareImage.js";
 import { notify } from "../lib/notify.js";
 import { refreshListing } from "../lib/trust/index.js";
-import { publicPostList, publicPost, BLOG_CATEGORIES } from "./blog.js";
+import { publicPostList, publicPost, CATEGORIES_BY_REGION } from "./blog.js";
 import { publicNewsList, publicNews, NEWS_CATEGORIES } from "./news.js";
 
 const router = Router();
@@ -283,7 +283,7 @@ router.post("/:region/properties/:slug/report", requireRegion, limitReport, load
 
 // ---- Blog posts (published only) ----
 router.get("/:region/posts", requireRegion, (req, res) => {
-  res.json({ data: publicPostList(req.region), categories: BLOG_CATEGORIES });
+  res.json({ data: publicPostList(req.region), categories: CATEGORIES_BY_REGION[req.region] });
 });
 router.get("/:region/posts/:category/:slug", requireRegion, (req, res) => {
   const post = publicPost(req.region, req.params.category, req.params.slug);

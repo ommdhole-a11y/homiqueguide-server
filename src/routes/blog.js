@@ -16,7 +16,20 @@ export const BLOG_CATEGORIES = [
   { slug: "market-trends", name: "Market Trends" },
   { slug: "home-loan-finance", name: "Home Loan & Finance" },
 ];
-const CATEGORY_SLUGS = BLOG_CATEGORIES.map((c) => c.slug);
+// The UK and US blogs have their own topics (blog categories in those repos).
+const UK_US_CATEGORIES = [
+  { slug: "home-buying", name: "Home Buying" },
+  { slug: "home-selling", name: "Home Selling" },
+  { slug: "renting", name: "Renting" },
+  { slug: "property-investing", name: "Property Investing" },
+  { slug: "cost-of-living", name: "Cost of Living" },
+  { slug: "moving-house", name: "Moving House" },
+  { slug: "city-guides", name: "City Guides" },
+  { slug: "mortgages", name: "Mortgages" },
+  { slug: "property-laws-taxes", name: "Property Laws & Taxes" },
+  { slug: "property-market", name: "Property Market" },
+];
+export const CATEGORIES_BY_REGION = { India: BLOG_CATEGORIES, UK: UK_US_CATEGORIES, US: UK_US_CATEGORIES };
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const isImageUrl = (v) => !v || /^(\/uploads\/[A-Za-z0-9_./-]+|https:\/\/\S+)$/.test(v);
 
@@ -93,7 +106,7 @@ function readBody(body, existing = {}) {
   };
   const fields = {};
   if (!data.region) fields.region = "Choose a region.";
-  if (!CATEGORY_SLUGS.includes(data.category)) fields.category = "Choose a category.";
+  if (!CATEGORIES_BY_REGION[data.region]?.some((c) => c.slug === data.category)) fields.category = "Choose a category.";
   if (data.title.length < 5) fields.title = "Write a title (at least 5 characters).";
   if (!SLUG.test(data.slug)) fields.slug = "Use lowercase letters, numbers and hyphens.";
   if (!isImageUrl(data.coverUrl)) fields.coverUrl = "Upload a cover image.";
@@ -128,13 +141,13 @@ router.get("/", requireAuth, (req, res) => {
   const rows = region
     ? db.prepare("SELECT * FROM blog_posts WHERE region = ? ORDER BY published_at DESC, created_at DESC").all(region)
     : db.prepare("SELECT * FROM blog_posts ORDER BY published_at DESC, created_at DESC").all();
-  res.json({ data: rows.map((r) => mapPost(r, { withContent: false })), categories: BLOG_CATEGORIES });
+  res.json({ data: rows.map((r) => mapPost(r, { withContent: false })), categories: CATEGORIES_BY_REGION[region] || BLOG_CATEGORIES, categoriesByRegion: CATEGORIES_BY_REGION });
 });
 
 router.get("/:id", requireAuth, (req, res) => {
   const row = db.prepare("SELECT * FROM blog_posts WHERE id = ?").get(req.params.id);
   if (!row) return res.status(404).json({ error: "Post not found." });
-  res.json({ data: mapPost(row), categories: BLOG_CATEGORIES });
+  res.json({ data: mapPost(row), categories: CATEGORIES_BY_REGION[row.region] || BLOG_CATEGORIES, categoriesByRegion: CATEGORIES_BY_REGION });
 });
 
 router.post("/", requireAuth, (req, res) => {
