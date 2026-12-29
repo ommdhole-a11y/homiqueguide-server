@@ -664,28 +664,27 @@ test("WhatsApp bot: thinks, remembers, uses real figures, and help works without
   assert.ok(idsOf(mid).includes("lb:2"));
 });
 
-test("packages: no price means contact us, UTR once, featured until the end, missed target is a refund", async () => {
+test("packages: no price means contact us, an old UTR payment still works, featured until the end, missed target is a refund", async () => {
   const c = await signup("owner");
   const buyer = await signup("buyer");
   assert.equal((await buyer.call("GET", "/api/app/packages")).status, 404, "buyers never see packages");
-  const plan = (await c.call("GET", "/api/app/packages")).body.data.plans[0];
+  await admin("PUT", "/api/admin/plans/old_boost", { audience: "owner", name: "Old Boost", durationDays: 30, price: null, features: [] });
+  const plan = (await c.call("GET", "/api/app/packages")).body.data.plans.find((x) => x.code === "old_boost");
   assert.equal(plan.price, null);
-  assert.equal((await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "123456789012" })).status, 409);
+  assert.equal((await c.call("POST", "/api/app/orders", { plan: plan.code, accept: true })).status, 409);
   const saved = await admin("PUT", "/api/admin/plans/" + plan.code, { ...plan, price: 999, entitlements: { featured_count: 1, target_visits: 2 } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  assert.equal((await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "12" })).status, 400);
-  const paid = await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "123456789012" });
-  assert.equal(paid.status, 201);
-  assert.equal((await c.call("POST", "/api/app/packages/" + plan.code + "/pay", { utr: "123456789012" })).status, 409);
+  // A payment typed in before orders existed.
+  db.prepare("INSERT INTO subscriptions (id, user_id, plan_code, amount_paise, utr) VALUES ('old1', ?, 'old_boost', 99900, '123456789012')").run(c.account.id);
   const p = await liveListing(c);
   assert.equal((await c.call("POST", "/api/app/properties/" + p.id + "/feature")).status, 402, "nothing starts before staff check the money");
-  assert.equal((await admin("POST", "/api/admin/subscriptions/" + paid.body.data.id, { action: "approve" })).status, 200);
-  assert.equal((await admin("POST", "/api/admin/subscriptions/" + paid.body.data.id, { action: "approve" })).status, 409);
+  assert.equal((await admin("POST", "/api/admin/subscriptions/" + "old1", { action: "approve" })).status, 200);
+  assert.equal((await admin("POST", "/api/admin/subscriptions/" + "old1", { action: "approve" })).status, 409);
   assert.equal((await c.call("POST", "/api/app/properties/" + p.id + "/feature")).status, 200);
   assert.equal((await client().call("GET", "/api/public/india/properties")).body.data[0].id, p.id);
   db.prepare("UPDATE subscriptions SET ends_at = '2020-01-01T00:00:00.000Z'").run();
   runPackages();
-  assert.equal(db.prepare("SELECT status FROM subscriptions WHERE id = ?").get(paid.body.data.id).status, "refund_due");
+  assert.equal(db.prepare("SELECT status FROM subscriptions WHERE id = ?").get("old1").status, "refund_due");
   assert.equal(db.prepare("SELECT featured_until f FROM properties WHERE id = ?").get(p.id).f, null);
 });
 

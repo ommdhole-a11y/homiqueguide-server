@@ -153,13 +153,13 @@ test("nearby: a similar home not seen before, not the person's own", async () =>
 test("package: opened and left gets one message; a payment stops it", async () => {
   const a = await signup(), b = await signup();
   db.exec("DELETE FROM wa_outbox");
-  for (const x of [a, b]) assert.equal((await x.call("POST", "/api/app/packages/seller_boost/open")).status, 200);
+  for (const x of [a, b]) assert.equal((await x.call("POST", "/api/app/packages/owner_free/open")).status, 200);
   db.prepare("UPDATE package_intents SET opened_at = ?").run(ago(2));
   w.queuePackages(day);
-  db.prepare("INSERT INTO subscriptions (id, user_id, plan_code, status) VALUES ('s1', ?, 'seller_boost', 'pending')").run(b.id);
+  db.prepare("INSERT INTO subscriptions (id, user_id, plan_code, status) VALUES ('s1', ?, 'owner_free', 'pending')").run(b.id);
   await w.sendDue(day);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].template.components[0].parameters[1].text, "Seller Boost");
+  assert.equal(sent[0].template.components[0].parameters[1].text, "Free Listing");
 });
 
 test("weekly: right hours, 2 or 3 days, a new text each time, one message a day", async () => {
@@ -259,7 +259,7 @@ test("an upload left half way in the chat gets one free reminder", async () => {
 
 test("deleting an account removes consent, views and messages", async () => {
   const u = await signup("buyer");
-  db.prepare("INSERT INTO package_intents VALUES (?, 'seller_boost', ?)").run(u.id, ago(1));
+  db.prepare("INSERT INTO package_intents VALUES (?, 'owner_free', ?)").run(u.id, ago(1));
   assert.equal((await u.call("POST", "/api/app/delete-my-data", { confirm: "DELETE" })).status, 200);
   for (const t of ["wa_optin", "wa_outbox", "package_intents"]) assert.equal(db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n, 0, t);
 });

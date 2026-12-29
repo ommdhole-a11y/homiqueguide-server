@@ -1,0 +1,165 @@
+// Package sales: plans for four audiences, orders, payments, invoices, refunds,
+// coupons, promotions, lead allowances, recommendations and channel partners.
+// Same rules as migrations.js: never edit one that has shipped. Money is whole paise.
+import { PACKAGES } from "./seed/packages.js";
+
+export const COMMERCE_MIGRATIONS = (addColumn) => [
+  {
+    id: "019_package_sales",
+    up(db) {
+      // SQLite cannot change a CHECK, so the three package tables are rebuilt
+      // with their rows. `price` and `amount` stay readable in rupees.
+      db.exec(`
+        CREATE TABLE plans_new (
+          code TEXT PRIMARY KEY, audience TEXT NOT NULL CHECK (audience IN ('owner','agent','developer','partner')),
+          name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+          price_paise INTEGER CHECK (price_paise IS NULL OR price_paise >= 0),
+          price REAL GENERATED ALWAYS AS (price_paise / 100.0) VIRTUAL,
+          gst_rate REAL NOT NULL DEFAULT 18, gst_inclusive INTEGER NOT NULL DEFAULT 1,
+          duration_days INTEGER NOT NULL DEFAULT 30, lead_min INTEGER, lead_max INTEGER,
+          features TEXT NOT NULL DEFAULT '[]', entitlements TEXT NOT NULL DEFAULT '{}', refund_policy TEXT NOT NULL DEFAULT '',
+          popular INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO plans_new (code, audience, name, description, price_paise, duration_days, features, entitlements, refund_policy, active, sort_order)
+          SELECT code, audience, name, description, CAST(ROUND(price * 100) AS INTEGER), duration_days, features, entitlements, refund_policy, active, sort_order FROM plans;
+
+        CREATE TABLE subscriptions_new (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, plan_code TEXT NOT NULL REFERENCES plans_new(code),
+          order_id TEXT, property_id TEXT REFERENCES properties(id) ON DELETE SET NULL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','waiting','active','rejected','expired','refund_due','refunded')),
+          amount_paise INTEGER NOT NULL DEFAULT 0, amount REAL GENERATED ALWAYS AS (amount_paise / 100.0) VIRTUAL,
+          days INTEGER, lead_min INTEGER, lead_max INTEGER,
+          utr TEXT NOT NULL DEFAULT '', entitlements TEXT NOT NULL DEFAULT '{}',
+          note TEXT NOT NULL DEFAULT '', starts_at TEXT, ends_at TEXT, reminded_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO subscriptions_new (id, user_id, plan_code, status, amount_paise, utr, entitlements, note, starts_at, ends_at, reminded_at, created_at)
+          SELECT id, user_id, plan_code, status, CAST(ROUND(amount * 100) AS INTEGER), utr, entitlements, note, starts_at, ends_at, reminded_at, created_at FROM subscriptions;
+
+        CREATE TABLE package_intents_new (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, plan_code TEXT NOT NULL REFERENCES plans_new(code) ON DELETE CASCADE,
+          opened_at TEXT NOT NULL, PRIMARY KEY (user_id, plan_code)
+        );
+        INSERT INTO package_intents_new SELECT user_id, plan_code, opened_at FROM package_intents;
+
+        DROP TABLE package_intents;
+        DROP TABLE subscriptions;
+        DROP TABLE plans;
+        ALTER TABLE plans_new RENAME TO plans;
+        ALTER TABLE subscriptions_new RENAME TO subscriptions;
+        ALTER TABLE package_intents_new RENAME TO package_intents;
+        CREATE UNIQUE INDEX idx_subscriptions_utr ON subscriptions (utr) WHERE utr <> '';
+        CREATE INDEX idx_subscriptions_user ON subscriptions (user_id, status);
+        CREATE UNIQUE INDEX idx_subscriptions_order ON subscriptions (order_id) WHERE order_id IS NOT NULL;
+
+        CREATE TABLE coupons (
+          code TEXT PRIMARY KEY COLLATE NOCASE, kind TEXT NOT NULL CHECK (kind IN ('percent','flat')), value INTEGER NOT NULL CHECK (value > 0),
+          plan_codes TEXT NOT NULL DEFAULT '[]', max_uses INTEGER, per_user INTEGER NOT NULL DEFAULT 1,
+          starts_at TEXT, ends_at TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE orders (
+          id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL REFERENCES users(id),
+          plan_code TEXT NOT NULL REFERENCES plans(code), property_id TEXT REFERENCES properties(id) ON DELETE SET NULL,
+          snapshot TEXT NOT NULL, billing TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'INR',
+          list_paise INTEGER NOT NULL, discount_paise INTEGER NOT NULL DEFAULT 0, base_paise INTEGER NOT NULL, tax_paise INTEGER NOT NULL DEFAULT 0,
+          total_paise INTEGER NOT NULL CHECK (total_paise >= 0), refunded_paise INTEGER NOT NULL DEFAULT 0,
+          coupon_code TEXT, partner_id TEXT,
+          provider TEXT NOT NULL, provider_order_id TEXT,
+          status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','checking','paid','failed','expired','cancelled','partially_refunded','refunded')),
+          problem TEXT NOT NULL DEFAULT '', paid_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE UNIQUE INDEX idx_orders_provider ON orders (provider, provider_order_id) WHERE provider_order_id IS NOT NULL;
+        CREATE INDEX idx_orders_user ON orders (user_id, created_at);
+        CREATE INDEX idx_orders_status ON orders (status, created_at);
+
+        CREATE TABLE payments (
+          id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), provider TEXT NOT NULL, provider_payment_id TEXT NOT NULL,
+          method TEXT NOT NULL DEFAULT '', amount_paise INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'INR',
+          status TEXT NOT NULL CHECK (status IN ('checking','captured','failed','rejected','duplicate','mismatch')),
+          note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (provider, provider_payment_id)
+        );
+        CREATE INDEX idx_payments_order ON payments (order_id);
+        CREATE TABLE payment_events (
+          provider TEXT NOT NULL, event_id TEXT NOT NULL, type TEXT NOT NULL, order_id TEXT, result TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (provider, event_id)
+        );
+        CREATE TABLE refunds (
+          id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), payment_id TEXT NOT NULL REFERENCES payments(id),
+          amount_paise INTEGER NOT NULL CHECK (amount_paise > 0), reason TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','failed')), provider_refund_id TEXT,
+          created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), done_at TEXT
+        );
+        CREATE INDEX idx_refunds_order ON refunds (order_id);
+
+        CREATE TABLE counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL);
+        CREATE TABLE invoices (
+          id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+          data TEXT NOT NULL, issued_at TEXT NOT NULL
+        );
+        CREATE TRIGGER invoices_no_update BEFORE UPDATE ON invoices BEGIN SELECT RAISE(ABORT, 'Invoices cannot be changed.'); END;
+        CREATE TRIGGER invoices_no_delete BEFORE DELETE ON invoices BEGIN SELECT RAISE(ABORT, 'Invoices cannot be deleted.'); END;
+
+        CREATE TABLE promotions (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE, subscription_id TEXT REFERENCES subscriptions(id) ON DELETE CASCADE,
+          type TEXT NOT NULL CHECK (type IN ('featured','priority','campaign','social','badge')),
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','paused','completed','expired','cancelled')),
+          starts_at TEXT, ends_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX idx_promotions_property ON promotions (property_id, status);
+        CREATE INDEX idx_promotions_sub ON promotions (subscription_id);
+        CREATE TABLE promotion_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, promotion_id TEXT NOT NULL REFERENCES promotions(id) ON DELETE CASCADE,
+          actor_id TEXT, status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE lead_allocations (
+          lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
+          subscription_id TEXT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE, user_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'delivered' CHECK (status IN ('delivered','disputed','replaced')),
+          reason TEXT NOT NULL DEFAULT '', delivered_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), settled_at TEXT
+        );
+        CREATE INDEX idx_lead_allocations_sub ON lead_allocations (subscription_id, status);
+
+        CREATE TABLE package_recommendations (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          property_id TEXT REFERENCES properties(id) ON DELETE CASCADE, plan_code TEXT NOT NULL, answers TEXT NOT NULL DEFAULT '{}',
+          result TEXT NOT NULL DEFAULT 'shown' CHECK (result IN ('shown','chosen','compared','dismissed')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE UNIQUE INDEX idx_recommendations_property ON package_recommendations (user_id, property_id) WHERE property_id IS NOT NULL;
+
+        CREATE TABLE partner_applications (
+          id TEXT PRIMARY KEY, user_id TEXT UNIQUE REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL,
+          city TEXT NOT NULL, business_name TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', experience TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted','under_review','approved','rejected','suspended')),
+          note TEXT NOT NULL DEFAULT '', code TEXT UNIQUE, commission_pct REAL, reviewed_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE partner_commissions (
+          id TEXT PRIMARY KEY, application_id TEXT NOT NULL REFERENCES partner_applications(id), order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+          base_paise INTEGER NOT NULL, pct REAL NOT NULL, amount_paise INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','paid','cancelled')),
+          reference TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      addColumn(db, "leads", "partner_ref", "TEXT NOT NULL DEFAULT ''");
+      // The broker's own page on the website (package benefit).
+      addColumn(db, "user_profiles", "page_slug", "TEXT");
+      addColumn(db, "user_profiles", "page_on", "INTEGER NOT NULL DEFAULT 0");
+      db.exec("CREATE UNIQUE INDEX idx_profiles_page ON user_profiles (page_slug) WHERE page_slug IS NOT NULL");
+
+      // The eight placeholder packages never had a price. Hidden, not deleted.
+      db.prepare("UPDATE plans SET active = 0 WHERE price_paise IS NULL").run();
+      const add = db.prepare(`INSERT OR IGNORE INTO plans (code, audience, name, description, price_paise, duration_days, lead_min, lead_max, features, entitlements, popular, active, sort_order)
+        VALUES (@code, @audience, @name, @description, @price, @days, @leadMin, @leadMax, @features, @entitlements, @popular, @active, @sort)`);
+      PACKAGES.forEach((p, i) => add.run({
+        leadMin: null, leadMax: null, ...p, price: p.price == null ? null : p.price * 100, features: JSON.stringify(p.features),
+        entitlements: JSON.stringify(p.entitlements || {}), popular: p.popular ? 1 : 0, active: p.active ? 1 : 0, sort: 100 + i,
+      }));
+    },
+  },
+];

@@ -12,6 +12,7 @@ import business from "./business.js";
 import analytics from "./analytics.js";
 import uploads from "./uploads.js";
 import smart from "./smart.js";
+import commerce from "./commerce.js";
 
 const router = Router();
 router.use(requireClientHeader, loadAccount, requireAccount);
@@ -27,6 +28,7 @@ router.use(
 );
 router.use("/uploads", uploads);
 router.use(smart);
+router.use(commerce);
 router.use("/properties", properties);
 router.use("/voice", voice);
 router.use(org);

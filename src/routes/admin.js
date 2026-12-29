@@ -11,6 +11,7 @@ import { revokeAllSessions } from "../lib/accounts.js";
 import { mapListing } from "../lib/properties.js";
 import { notify } from "../lib/notify.js";
 import { sendIfOpen, SITE, DASH } from "../lib/whatsapp.js";
+import { startWaiting } from "../lib/plans.js";
 import { refreshListing, checkBroker, trustOf } from "../lib/trust/index.js";
 
 const router = Router();
@@ -35,7 +36,9 @@ router.get("/overview", (_req, res) => {
       pendingVerifications: count("SELECT COUNT(*) n FROM verification_requests WHERE status = 'pending'"),
       flaggedUsers: count("SELECT COUNT(*) n FROM users WHERE needs_review <> '' AND deleted_at IS NULL"),
       reraToCheck: count("SELECT COUNT(*) n FROM properties WHERE rera_number <> '' AND rera_check = '' AND status = 'Active' AND region = 'India' AND deleted_at IS NULL"),
-      pendingPayments: count("SELECT COUNT(*) n FROM subscriptions WHERE status IN ('pending','refund_due')"),
+      pendingPayments: count("SELECT (SELECT COUNT(*) FROM orders WHERE status = 'checking' OR problem <> '' AND status IN ('paid','partially_refunded','refunded')) + (SELECT COUNT(*) FROM subscriptions WHERE status IN ('pending','refund_due')) n"),
+      leadDisputes: count("SELECT COUNT(*) n FROM lead_allocations WHERE status = 'disputed'"),
+      partnerApplications: count("SELECT COUNT(*) n FROM partner_applications WHERE status IN ('submitted','under_review')"),
       organizations: count("SELECT COUNT(*) n FROM organizations WHERE deleted_at IS NULL"),
       leadsWeek: count("SELECT COUNT(*) n FROM leads WHERE created_at >= datetime('now','-7 days') AND deleted_at IS NULL"),
     },
@@ -84,7 +87,10 @@ router.post("/properties/:id/moderate", (req, res) => {
   db.prepare("INSERT INTO moderation_events (property_id, actor_id, action, note) VALUES (?, ?, ?, ?)").run(p.id, req.user.id, next, note);
   const title = { approved: "Your listing is live", rejected: "Your listing was not approved", changes_requested: "Changes needed on your listing" }[next];
   refreshListing(p.id);
-  if (next === "approved") checkBroker(p.owner_user_id);
+  if (next === "approved") {
+    checkBroker(p.owner_user_id);
+    startWaiting(); // a promotion paid during review starts now
+  }
   const recipients = new Set([p.owner_user_id, p.created_by].filter(Boolean));
   for (const u of recipients) notify(u, "property_moderation", title, `${p.title}${note ? `: ${note}` : ""}`, `/properties/${p.id}`);
   // Wrote to us on WhatsApp in the last day: tell the owner there too.

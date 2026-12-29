@@ -21,6 +21,8 @@ import adminListingRoutes from "./routes/adminListings.js";
 import publicSmartRoutes from "./routes/publicSmart.js";
 import publicPlacesRoutes from "./routes/publicPlaces.js";
 import adminSmartRoutes from "./routes/adminSmart.js";
+import adminCommerceRoutes from "./routes/adminCommerce.js";
+import publicCommerceRoutes from "./routes/publicCommerce.js";
 import adminWhatsappRoutes from "./routes/adminWhatsapp.js";
 import { securityHeaders, rateLimit, isProduction, isTrustedServer } from "./lib/security.js";
 import { logLine, requestMetrics } from "./lib/metrics.js";
@@ -51,8 +53,8 @@ export function createApp() {
       credentials: true,
     })
   );
-  // The raw body is kept only for the WhatsApp webhook, which signs it.
-  app.use(express.json({ limit: "1mb", verify: (req, _res, buf) => { if (req.originalUrl.startsWith("/api/public/whatsapp")) req.rawBody = buf; } }));
+  // The raw body is kept only for webhooks, which sign it.
+  app.use(express.json({ limit: "1mb", verify: (req, _res, buf) => { if (/^\/api\/public\/(whatsapp|payments\/)/.test(req.originalUrl)) req.rawBody = buf; } }));
 
   // Broad per-IP ceiling for the whole API; tighter limits sit on auth routes.
   app.use("/api", rateLimit({ name: "api", limit: 600, windowMs: 60_000, skip: isTrustedServer }));
@@ -73,6 +75,7 @@ export function createApp() {
   app.use("/api/dashboard", dashboardRoutes);
   app.use("/api/public", publicPlacesRoutes);
   app.use("/api/public", publicSmartRoutes);
+  app.use("/api/public", publicCommerceRoutes);
   app.use("/api/public", publicRoutes);
   app.use("/api/banners", bannerRoutes);
   app.use("/api/blog", blogRoutes);
@@ -82,6 +85,7 @@ export function createApp() {
   app.use("/api/admin/listings", adminListingRoutes);
   app.use("/api/admin/whatsapp", adminWhatsappRoutes);
   app.use("/api/admin", adminSmartRoutes);
+  app.use("/api/admin", adminCommerceRoutes);
   app.use("/api/admin", adminRoutes);
 
   // Uploaded images: file names are random and never reused, so cache hard.

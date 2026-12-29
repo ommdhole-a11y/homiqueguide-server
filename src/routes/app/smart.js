@@ -15,8 +15,8 @@ import { openSlots, bookSlot, cancelVisit } from "../../lib/visits.js";
 import { saveSearch, tipsFor, inr } from "../../lib/alerts.js";
 import { loadBrochure } from "../../lib/brochure.js";
 import { startPhoneCheck, waReady } from "../../lib/whatsapp.js";
-import { mapPlan, audiencesOf, activeSubs, featuredAllowance, hasEntitlement, visitsDone } from "../../lib/plans.js";
-import { optIn, optOut, openedPackage, forget } from "../../lib/waCampaign.js";
+import { activeSubs, featuredAllowance, featuredUsed, hasEntitlement, hasOwnPromotion } from "../../lib/plans.js";
+import { optIn, optOut, forget } from "../../lib/waCampaign.js";
 import { mapAccount, revokeAllSessions, clearSessionCookie } from "../../lib/accounts.js";
 import { fail, notFound, str, text, isoOrNull } from "./helpers.js";
 
@@ -229,27 +229,6 @@ router.post("/phone-check", rateLimit({ name: "wa-check", limit: 6, windowMs: 60
   res.json({ data: startPhoneCheck(req.account) });
 });
 
-// ------------------------------------------------ packages (sellers only)
-
-const sellerOnly = (req, res, next) => {
-  req.audiences = audiencesOf(req.account.id);
-  return req.audiences.length ? next() : notFound(res, "Page");
-};
-router.get("/packages", sellerOnly, (req, res) => {
-  const plans = db.prepare("SELECT * FROM plans WHERE active = 1 ORDER BY sort_order").all().filter((p) => req.audiences.includes(p.audience)).map(mapPlan);
-  const subs = db.prepare("SELECT s.*, p.name FROM subscriptions s JOIN plans p ON p.code = s.plan_code WHERE s.user_id = ? ORDER BY s.created_at DESC LIMIT 20").all(req.account.id)
-    .map((s) => ({ id: s.id, name: s.name, status: s.status, amount: s.amount, endsAt: s.ends_at, note: s.note, target: JSON.parse(s.entitlements).target_visits || null, visits: s.starts_at ? visitsDone(s) : 0 }));
-  const now = new Date().toISOString();
-  const used = db.prepare("SELECT COUNT(*) n FROM properties WHERE (owner_user_id = @me OR created_by = @me) AND featured_until > @now AND deleted_at IS NULL").get({ me: req.account.id, now }).n;
-  res.json({ data: { plans, subscriptions: subs, featured: { allowed: featuredAllowance(req.account.id), used }, upi: process.env.UPI_ID ? { id: process.env.UPI_ID, name: process.env.UPI_NAME || "HomiqueGuide" } : null } });
-});
-// Opened the payment step (or "Contact us"). Not finished within an hour: one WhatsApp reminder.
-router.post("/packages/:code/open", sellerOnly, (req, res) => {
-  const p = db.prepare("SELECT code, audience FROM plans WHERE code = ? AND active = 1").get(req.params.code);
-  if (!p || !req.audiences.includes(p.audience)) return notFound(res, "Package");
-  openedPackage(req.account.id, p.code);
-  res.json({ success: true });
-});
 router.put("/whatsapp-updates", (req, res) => {
   const u = req.account;
   if (!u.phone) return fail(res, 400, "Add your mobile number first.");
@@ -258,29 +237,15 @@ router.put("/whatsapp-updates", (req, res) => {
   audit(req, "account.whatsapp_updates", { meta: { on: req.body?.on === true } });
   res.json({ data: mapAccount(u) });
 });
-// The seller pays by UPI outside the site and types the reference; staff check
-// it against the bank before the package starts.
-router.post("/packages/:code/pay", sellerOnly, (req, res) => {
-  const p = db.prepare("SELECT * FROM plans WHERE code = ? AND active = 1").get(req.params.code);
-  if (!p || !req.audiences.includes(p.audience)) return notFound(res, "Package");
-  if (p.price == null) return fail(res, 409, "The price is not set yet. Contact us.");
-  const utr = str(req.body?.utr, 30).toUpperCase();
-  if (!/^[A-Z0-9]{10,22}$/.test(utr)) return fail(res, 400, "Enter the UTR / reference number from your UPI app.", { fields: { utr: "10 to 22 letters or numbers." } });
-  if (db.prepare("SELECT 1 FROM subscriptions WHERE utr = ?").get(utr)) return fail(res, 409, "This reference number was already used.");
-  const id = nanoid();
-  db.prepare("INSERT INTO subscriptions (id, user_id, plan_code, amount, utr) VALUES (?, ?, ?, ?, ?)").run(id, req.account.id, p.code, p.price, utr);
-  audit(req, "package.payment_sent", { entity: "subscription", entityId: id, meta: { plan: p.code } });
-  res.status(201).json({ data: { id, status: "pending" } });
-});
 router.post("/properties/:id/feature", mine, (req, res) => {
   const p = req.property;
+  if (hasOwnPromotion(p.id)) return fail(res, 409, "This listing is already featured by its own package.");
   if (req.body?.on === false) {
     db.prepare("UPDATE properties SET featured_until = NULL WHERE id = ?").run(p.id);
     return res.json({ success: true });
   }
   if (p.status !== "Active") return fail(res, 409, "Only live listings can be featured.");
-  const now = new Date().toISOString();
-  const used = db.prepare("SELECT COUNT(*) n FROM properties WHERE (owner_user_id = @me OR created_by = @me) AND featured_until > @now AND id <> @id AND deleted_at IS NULL").get({ me: req.account.id, now, id: p.id }).n;
+  const used = featuredUsed(req.account.id, p.id);
   if (used >= featuredAllowance(req.account.id)) return fail(res, 402, "Your package has no featured place left.");
   db.prepare("UPDATE properties SET featured_until = ? WHERE id = ?").run(activeSubs(req.account.id)[0].ends_at, p.id);
   res.json({ success: true });
@@ -308,11 +273,11 @@ router.post("/delete-my-data", rateLimit({ name: "delete-data", limit: 5, window
   const u = req.account;
   if (req.body?.confirm !== "DELETE") return fail(res, 400, "Type DELETE to confirm.");
   if (db.prepare("SELECT 1 FROM organization_members WHERE user_id = ? AND role = 'owner' AND status = 'active'").get(u.id)) return fail(res, 409, "You own a company account. Contact us to close it, so your team's leads are handled first.");
-  if (db.prepare("SELECT 1 FROM subscriptions WHERE user_id = ? AND status IN ('pending','active','refund_due')").get(u.id)) return fail(res, 409, "You have an open package or refund. Contact us first.");
+  if (db.prepare("SELECT 1 FROM subscriptions WHERE user_id = ? AND status IN ('pending','waiting','active','refund_due')").get(u.id) || db.prepare("SELECT 1 FROM orders WHERE user_id = ? AND status = 'checking'").get(u.id)) return fail(res, 409, "You have an open package or refund. Contact us first.");
   audit(req, "account.deleted", { entity: "user", entityId: u.id });
   db.transaction(() => {
     db.prepare("DELETE FROM chat_threads WHERE buyer_id = ? OR lister_id = ?").run(u.id, u.id);
-    for (const t of ["saved_searches", "saved_properties", "notifications", "phone_verifications", "oauth_accounts", "user_profiles", "verification_requests", "notification_preferences"]) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(u.id);
+    for (const t of ["saved_searches", "saved_properties", "notifications", "phone_verifications", "oauth_accounts", "user_profiles", "verification_requests", "notification_preferences", "package_recommendations"]) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(u.id);
     // Enquiries this person made keep no name or number.
     db.prepare("UPDATE leads SET name = 'Deleted user', email = '', phone = '', message = '', buyer_user_id = NULL WHERE buyer_user_id = ?").run(u.id);
     db.prepare("UPDATE lead_activities SET body = '' WHERE actor_id = ?").run(u.id);

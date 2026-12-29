@@ -3,6 +3,8 @@
 import db from "../db.js";
 import { STAMP_DUTY } from "./stampDuty.js";
 
+export const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
 export const DEFAULTS = {
   // Points per trust signal. They add up to 100.
   trust_weights: { phone: 20, email: 5, document: 25, photos: 15, price: 10, account_age: 5, no_reports: 10, visit: 10 },
@@ -15,6 +17,26 @@ export const DEFAULTS = {
   // Messages we start on WhatsApp. free: only inside a chat the person opened in
   // the last 24 hours, which costs nothing. paid: any time, charged by Meta, up to both limits.
   wa_auto: { mode: "free", welcome: true, listing: true, nearby: true, package: true, weekly: true, perWeek: 3, dailyMax: 200, monthlyMax: 1000 },
+
+  // Selling packages. Nothing can be bought until salesOpen is on and
+  // salesBlockers() in lib/commerce.js finds nothing missing.
+  commerce: { salesOpen: false, whatsappAlerts: false, sellerName: "", gstin: "", address: "", state: "", sac: "", invoicePrefix: "HQ" },
+  // What a package lead is. Shown to buyers and saved with every order.
+  lead_rules: { definition: "", delivery: "", unused: "", reportDays: 3, duplicateDays: 30 },
+  // Which package to suggest: the first row that fits wins (lib/recommend.js).
+  recommend: [
+    { audience: "owner", urgency: "urgent", plan: "owner_boost", reason: "You want to close soon." },
+    { audience: "owner", category: "commercial", minPrice: 20000000, plan: "owner_premium", reason: "High-value commercial property needs longer visibility." },
+    { audience: "owner", urgency: "more", plan: "owner_premium", reason: "You asked for more visibility." },
+    { audience: "owner", plan: "owner_featured", reason: "A simple start with a featured place." },
+    { audience: "agent", need: "elite", plan: "agent_elite", reason: "Made for a large brokerage." },
+    { audience: "agent", need: "high", plan: "agent_premium", reason: "You need a high number of leads." },
+    { audience: "agent", need: "medium", plan: "agent_growth", reason: "You need a steady flow of leads." },
+    { audience: "agent", minListings: 10, plan: "agent_growth", reason: "You already manage many listings." },
+    { audience: "agent", plan: "agent_starter_plan", reason: "A good first package for a broker." },
+    { audience: "developer", minListings: 3, plan: "dev_premium", reason: "You manage several projects." },
+    { audience: "developer", plan: "dev_growth", reason: "Fits one active project." },
+  ],
 };
 
 export function getConfig(key) {
@@ -39,6 +61,20 @@ export function setConfig(key, value) {
   if (key === "wa_auto") {
     const int = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
     if (!value || !["free", "paid"].includes(value.mode) || ["welcome", "listing", "nearby", "package", "weekly"].some((k) => typeof value[k] !== "boolean") || !int(value.perWeek, 2, 3) || !int(value.dailyMax, 0, 100000) || !int(value.monthlyMax, 0, 1000000)) return "Check the numbers: 2 or 3 messages a week, and whole numbers for the limits.";
+  }
+  if (key === "commerce") {
+    const text = (v, n) => typeof v === "string" && v.length <= n;
+    if (!value || typeof value.salesOpen !== "boolean" || typeof value.whatsappAlerts !== "boolean" || !text(value.sellerName, 120) || !text(value.address, 300) || !text(value.state, 60)) return "Check the business details.";
+    if (value.gstin && !GSTIN.test(value.gstin)) return "The GSTIN is not valid. It has 15 letters and numbers.";
+    if (value.gstin && (!value.address || !value.state || !/^\d{4,8}$/.test(value.sac || ""))) return "With a GSTIN, also fill the address, state and SAC code.";
+    if (!/^[A-Z]{2,3}$/.test(value.invoicePrefix || "")) return "The invoice prefix is 2 or 3 capital letters.";
+  }
+  if (key === "lead_rules") {
+    if (!value || ["definition", "delivery", "unused"].some((k) => typeof value[k] !== "string" || value[k].length > 1000) || !Number.isInteger(value.reportDays) || value.reportDays < 1 || value.reportDays > 30 || !Number.isInteger(value.duplicateDays) || value.duplicateDays < 1 || value.duplicateDays > 365) return "Check the lead rules: texts up to 1,000 letters, 1 to 30 days to report, 1 to 365 days for duplicates.";
+  }
+  if (key === "recommend") {
+    const codes = new Set(db.prepare("SELECT code FROM plans").all().map((p) => p.code));
+    if (!Array.isArray(value) || value.length > 60 || !value.every((r) => ["owner", "agent", "developer", "partner"].includes(r?.audience) && codes.has(r.plan))) return "Every row needs an audience and an existing package code.";
   }
   if (key === "stamp_duty") {
     const ok = Array.isArray(value?.regions) && value.regions.length && value.regions.every((r) => r?.code && r.label && Array.isArray(r.cities) && pct(r.registration) && (Array.isArray(r.slabs) ? r.slabs.length && r.slabs.every((s) => Array.isArray(s) && pct(s[1])) : pct(r.male) && pct(r.female)));

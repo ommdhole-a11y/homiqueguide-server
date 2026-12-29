@@ -15,7 +15,6 @@ import { localities, findLocality } from "../lib/locality.js";
 import { answer } from "../lib/brochure.js";
 import { getConfig } from "../lib/config.js";
 import { run, takeDaily, aiAvailable } from "../lib/ai/router.js";
-import { mapPlan } from "../lib/plans.js";
 import { waReady, validSignature } from "../lib/whatsapp.js";
 import { handleMessage, humanReplied } from "../lib/waBot.js";
 import { onStatus } from "../lib/waCampaign.js";
@@ -109,8 +108,6 @@ router.post("/india/document-check", loadAccount, async (req, res) => {
   if (!r) return res.status(503).json({ error: "AI abhi busy hai. Upar wali automatic jaanch dekh lijiye." });
   res.json({ data: { text: r.text, where: r.provider === "ollama" ? "our own server" : "a cloud AI", disclaimer: "Yeh AI ki salah hai. Final check vakeel se karwaiye." } });
 });
-
-router.get("/india/plans", (_req, res) => res.json({ data: db.prepare("SELECT * FROM plans WHERE active = 1 ORDER BY sort_order").all().map(mapPlan) }));
 
 // ------------------------------------------------ alert unsubscribe
 

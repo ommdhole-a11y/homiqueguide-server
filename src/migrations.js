@@ -2,6 +2,7 @@ import { SEED_BLOG_POSTS } from "./seed/blogPosts.js";
 import { NEWS_SEED } from "./seed/newsSeed.js";
 import { BLOG_REWRITES_DEC_2026 } from "./seed/blogRewrites.js";
 import { PLATFORM_AI_MIGRATIONS } from "./migrations2.js";
+import { COMMERCE_MIGRATIONS } from "./migrations3.js";
 // Numbered schema migrations. Each runs once, inside a transaction, and is
 // recorded in schema_migrations. Never edit a migration that has shipped:
 // add a new one instead.
@@ -690,6 +691,7 @@ export const MIGRATIONS = [
     },
   },
   ...PLATFORM_AI_MIGRATIONS(addColumn),
+  ...COMMERCE_MIGRATIONS(addColumn),
 ];
 
 export function runMigrations(db) {
