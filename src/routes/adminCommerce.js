@@ -24,12 +24,34 @@ const paise = (v) => Math.round(Number(v) * 100);
 
 // ------------------------------------------------ packages
 
+// The last price, days and show/hide changes, newest first.
+const planHistory = db.prepare(`SELECT a.meta, a.created_at AS at, u.name AS by FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+  WHERE a.action = 'plan.saved' AND a.entity_id = ? ORDER BY a.id DESC LIMIT 30`);
+const planState = (p) => ({ price: p.price_paise === null ? null : p.price_paise / 100, days: p.duration_days, active: Boolean(p.active) });
+const changesOf = (code) => planHistory.all(code).map((r) => ({ at: r.at, by: r.by || "", ...JSON.parse(r.meta) }))
+  .filter((c) => c.before && c.after && JSON.stringify(c.before) !== JSON.stringify(c.after)).slice(0, 10).map(({ at, by, before, after }) => ({ at, by, before, after }));
 router.get("/plans", (_req, res) => res.json({
-  data: db.prepare("SELECT * FROM plans ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), blockers: p.price_paise > 0 ? salesBlockers(p) : [] })),
+  data: db.prepare("SELECT * FROM plans ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), blockers: p.price_paise > 0 ? salesBlockers(p) : [], history: changesOf(p.code) })),
   providers: Object.keys(PROVIDERS).map((k) => ({ key: k, ready: PROVIDERS[k].ready() })),
 }));
 const FLAGS = ["ai_lead_score", "crm_export", "project_qa", "landing_page"];
 const PROMOS = ["featured", "badge", "priority", "campaign", "social"];
+// Quick change from the list: only price, days and show/hide. Everything else stays.
+router.patch("/plans/:code", (req, res) => {
+  const before = getPlan(req.params.code);
+  if (!before) return bad(res, "Package not found.", 404);
+  const b = req.body || {};
+  const price = b.price === undefined ? before.price_paise : b.price === null || b.price === "" ? null : paise(b.price);
+  const days = b.durationDays === undefined ? before.duration_days : Number(b.durationDays);
+  if (price !== null && !(price >= 0 && price <= 1e9)) return bad(res, "Enter a valid price, or leave it empty for “On request”.");
+  if (!Number.isInteger(days) || days < 1 || days > 730) return bad(res, "Duration must be 1 to 730 days.");
+  if (b.active !== undefined && typeof b.active !== "boolean") return bad(res, "Choose show or hide.");
+  // A zero by mistake would give a paid package away.
+  if (price === 0 && before.price_paise !== 0) return bad(res, "₹0 would make this package free. Use a price above 0, or leave it empty for “On request”.");
+  db.prepare("UPDATE plans SET price_paise = ?, duration_days = ?, active = ? WHERE code = ?").run(price, days, b.active === undefined ? before.active : b.active ? 1 : 0, before.code);
+  audit(req, "plan.saved", { entity: "plan", entityId: before.code, meta: { before: planState(before), after: planState(getPlan(before.code)) } });
+  res.json({ data: mapPlan(getPlan(before.code)) });
+});
 router.put("/plans/:code", (req, res) => {
   const b = req.body || {};
   const code = req.params.code;
@@ -56,7 +78,7 @@ router.put("/plans/:code", (req, res) => {
      ON CONFLICT(code) DO UPDATE SET audience=@audience, name=@name, description=@description, price_paise=@price, gst_rate=@gst, gst_inclusive=@inclusive, duration_days=@days, lead_min=@min, lead_max=@max,
        features=@features, entitlements=@e, refund_policy=@refund, popular=@popular, active=@active, sort_order=@sort`
   ).run({ code, audience: b.audience, name, description: clip(b.description, 300), price: price === null ? null : paise(price), gst, inclusive: b.gstInclusive === false ? 0 : 1, days, min, max, features: JSON.stringify(features), e: JSON.stringify(e), refund: clip(b.refundPolicy, 1000), popular: b.popular ? 1 : 0, active: b.active === false ? 0 : 1, sort: int(b.sortOrder, 999) });
-  audit(req, "plan.saved", { entity: "plan", entityId: code, meta: { price, days, before: before && { price: before.price, days: before.duration_days, active: before.active } } });
+  audit(req, "plan.saved", { entity: "plan", entityId: code, meta: { before: before ? planState(before) : null, after: planState(getPlan(code)) } });
   res.json({ data: mapPlan(getPlan(code)) });
 });
 

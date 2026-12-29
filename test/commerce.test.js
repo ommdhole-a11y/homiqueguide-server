@@ -443,6 +443,28 @@ test("listing goes live: one notification and one WhatsApp message, only with co
   openSales();
 });
 
+test("admin changes a price from the list: checked, recorded, and old orders keep theirs", async () => {
+  const c = await signup("agent");
+  const { body } = await buy(c, "agent_starter_plan");
+  const set = (b) => admin("PATCH", "/api/admin/plans/agent_starter_plan", b);
+  assert.equal((await client().call("PATCH", "/api/admin/plans/agent_starter_plan", { price: 1 })).status, 401);
+  assert.equal((await c.call("PATCH", "/api/admin/plans/agent_starter_plan", { price: 1 })).status >= 401, true, "members cannot");
+  for (const b of [{ price: 0 }, { price: -5 }, { price: "abc" }, { durationDays: 0 }, { active: "no" }]) assert.equal((await set(b)).status, 400, JSON.stringify(b));
+  assert.equal(getPlan("agent_starter_plan").price_paise, 399900);
+  const was = getPlan("agent_starter_plan");
+  assert.equal((await set({ price: 4499, durationDays: 45 })).status, 200);
+  const now = getPlan("agent_starter_plan");
+  assert.deepEqual({ ...now, price: 0, price_paise: 0, duration_days: 0 }, { ...was, price: 0, price_paise: 0, duration_days: 0 }, "nothing else moves");
+  const seen = async () => (await client().call("GET", "/api/public/india/plans")).body.data.find((p) => p.code === "agent_starter_plan");
+  assert.deepEqual([(await seen()).price, (await seen()).durationDays], [4499, 45]);
+  assert.equal(db.prepare("SELECT total_paise FROM orders WHERE id = ?").get(body.data.order.id).total_paise, 399900);
+  await set({ active: false });
+  assert.equal(await seen(), undefined);
+  const row = (await admin("GET", "/api/admin/plans")).body.data.find((p) => p.code === "agent_starter_plan");
+  assert.deepEqual(row.history.map((h) => [h.before.price, h.after.price, h.after.active]), [[4499, 4499, false], [3999, 4499, true]]);
+  await set({ price: 3999, durationDays: 30, active: true });
+});
+
 test("callback and partner: consent, one lead per day, commission only when set", async () => {
   const form = { name: "Ravi Kumar", phone: "9811111111", email: "ravi@test.dev", city: "Pune", category: "agent", query: "Call me", consent: true };
   const send = (b) => client().call("POST", "/api/public/india/callback", b);
