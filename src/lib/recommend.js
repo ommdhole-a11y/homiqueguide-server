@@ -5,6 +5,8 @@ import db from "../db.js";
 import { getConfig } from "./config.js";
 import { audiencesOf, getPlan, mapPlan } from "./plans.js";
 import { canBuy } from "./commerce.js";
+import { notify } from "./notify.js";
+import { queueLiveOffer } from "./waCampaign.js";
 
 export function recommend({ audience, urgency = "", need = "", category = "", purpose = "", city = "", price = 0, listings = 0 }) {
   for (const r of getConfig("recommend")) {
@@ -34,4 +36,24 @@ export function recommendFor(userId, p, answers = {}, { again = false } = {}) {
   db.prepare(`INSERT INTO package_recommendations (id, user_id, property_id, plan_code, answers) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (user_id, property_id) WHERE property_id IS NOT NULL DO UPDATE SET plan_code = excluded.plan_code, answers = excluded.answers, updated_at = datetime('now')`).run(nanoid(), userId, p.id, r.plan.code, JSON.stringify(answers));
   return { audience, reason: r.reason, plan: { ...mapPlan(r.plan), canBuy: canBuy(r.plan) } };
+}
+
+// A listing just went live: one notification (with its email) and, for people who
+// agreed to WhatsApp updates, one message. Both open the same popup again.
+// Owners get it once per listing. A broker or builder package covers the whole
+// account, so they get it once in 30 days however many listings they post.
+export function offerAfterLive(propertyId) {
+  const p = db.prepare("SELECT * FROM properties WHERE id = ? AND region = 'India' AND status = 'Active' AND paused = 0 AND deleted_at IS NULL").get(propertyId);
+  const user = p && db.prepare("SELECT id, name, phone FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(p.owner_user_id || p.created_by);
+  if (!user || !audiencesOf(user.id).length) return;
+  const link = `/properties?promote=${p.id}`;
+  if (db.prepare("SELECT 1 FROM notifications WHERE user_id = ? AND link = ?").get(user.id, link)) return;
+  const old = db.prepare("SELECT answers FROM package_recommendations WHERE user_id = ? AND property_id = ?").get(user.id, p.id);
+  const r = recommendFor(user.id, p, old ? JSON.parse(old.answers) : {}, { again: true });
+  if (!r || (r.audience !== "owner" && db.prepare("SELECT 1 FROM notifications WHERE user_id = ? AND link LIKE '/properties?promote=%' AND created_at > datetime('now','-30 days')").get(user.id))) return;
+  const { plan } = r;
+  const offer = `${plan.name}${plan.price ? `, \u20b9${plan.price.toLocaleString("en-IN")} for ${plan.durationDays} days` : ""}`;
+  const title = r.audience === "agent" ? "Get more leads for your listings" : r.audience === "developer" ? "Bring more buyers to your project" : p.purpose === "rent" ? "Want to rent out your property faster?" : "Want to sell your property faster?";
+  notify(user.id, "package", title, `${p.title} is live. Suggested for you: ${offer}${plan.leads ? `, ${plan.leads} leads` : ""}. Your free listing continues either way.`, link);
+  queueLiveOffer(user, p, offer);
 }

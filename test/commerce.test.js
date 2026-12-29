@@ -184,7 +184,7 @@ test("nothing can be sold until the business settings are complete", async () =>
   const list = (await client().call("GET", "/api/public/india/plans")).body;
   assert.deepEqual(list.data.filter((p) => p.audience === "agent").map((p) => [p.price, p.durationDays, p.leads]), [[3999, 30, "20–25"], [9999, 30, "40+"], [24999, 60, "90+"], [49999, 60, "180–200"]]);
   assert.ok(!list.data.some((p) => p.canBuy || ["owner_featured", "owner_premium", "owner_boost", "seller_boost"].includes(p.code)), "drafts are not public");
-  assert.deepEqual(list.data.filter((p) => p.audience === "developer").map((p) => [p.price, p.durationDays, p.leads]), [[49999, 60, ""], [99999, 90, ""], [199999, 180, ""]]);
+  assert.deepEqual(list.data.filter((p) => p.audience === "developer").map((p) => [p.price, p.durationDays, p.leads]), [[14999, 60, ""], [29999, 90, ""], [59999, 180, ""]]);
   assert.equal((await buy(c, "agent_growth")).status, 409);
   // The written rules exist from the start: no GST, no refund, late leads still come.
   assert.equal(getPlan("agent_growth").gst_rate, 0);
@@ -413,6 +413,34 @@ test("suggestion after a listing: fits, never repeats after no, never for others
   const agent = await signup("agent");
   const q = (await agent.call("POST", "/api/app/properties", listing)).body.data;
   assert.equal((await agent.call("POST", `/api/app/properties/${q.id}/recommend`, { need: "high" })).body.data.plan.code, "agent_premium");
+});
+
+test("listing goes live: one notification and one WhatsApp message, only with consent", async () => {
+  const offers = (c) => db.prepare("SELECT title, body, link FROM notifications WHERE user_id = ? AND link LIKE '/properties?promote=%'").all(c.account.id);
+  const wa = (c) => db.prepare("SELECT template, url FROM wa_outbox WHERE phone = ? AND ref LIKE 'live:%'").all(db.prepare("SELECT phone FROM users WHERE id = ?").get(c.account.id).phone);
+  const yes = await signup("owner"), no = await signup("owner"), broker = await signup("agent");
+  const phone = db.prepare("SELECT phone FROM users WHERE id = ?").get(yes.account.id).phone;
+  db.prepare("INSERT OR REPLACE INTO wa_optin (phone, user_id, name, source, opted_at) VALUES (?, ?, 'A', 'signup', 'x')").run(phone, yes.account.id);
+  const p = await liveListing(yes);
+  assert.equal(offers(yes).length, 1);
+  assert.match(offers(yes)[0].body, /Featured Property, ₹499 for 7 days/);
+  assert.equal(offers(yes)[0].link, `/properties?promote=${p.id}`);
+  assert.deepEqual(wa(yes).map((m) => ({ ...m })), [{ template: "hg_listing_live", url: p.id }]);
+  await admin("POST", `/api/admin/properties/${p.id}/moderate`, { action: "approve" });
+  assert.equal(offers(yes).length, 1, "approved again: no second one");
+  await liveListing(no);
+  assert.equal(offers(no).length, 1);
+  assert.equal(wa(no).length, 0, "no WhatsApp without consent");
+  await liveListing(broker);
+  await liveListing(broker);
+  assert.equal(offers(broker).length, 1, "a broker hears it once in 30 days");
+  assert.match(offers(broker)[0].title, /more leads/);
+  // Nothing on sale: nothing is said.
+  setConfig("commerce", { ...SELLER, salesOpen: false });
+  const quiet = await signup("owner");
+  await liveListing(quiet);
+  assert.equal(offers(quiet).length, 0);
+  openSales();
 });
 
 test("callback and partner: consent, one lead per day, commission only when set", async () => {

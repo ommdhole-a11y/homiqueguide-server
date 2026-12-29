@@ -5,6 +5,7 @@ import { run } from "./ai/router.js";
 import { refreshListing } from "./trust/index.js";
 import { audit } from "./security.js";
 import { notify } from "./notify.js";
+import { offerAfterLive } from "./recommend.js";
 import { fillAutoText, missingForSubmit } from "./properties.js";
 
 const digits = (s) => s.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966));
@@ -65,6 +66,7 @@ export async function reviewSubmitted(id, req = null) {
   if (!done.changes) return false;
   db.prepare("INSERT INTO moderation_events (property_id, action, note) VALUES (?, 'approved', 'Passed the automatic checks')").run(id);
   notify(p.owner_user_id || p.created_by, "property_moderation", "Your listing is live", p.title, `/properties/${id}`);
+  offerAfterLive(id);
   audit(req, "property.auto_approved", { entity: "property", entityId: id });
   return true;
 }

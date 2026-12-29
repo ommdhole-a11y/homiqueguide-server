@@ -1,6 +1,7 @@
 // Admin panel listings: the same form, fields and rules as the user dashboard
 // (lib/listingWrite.js), but staff can edit any listing and publish directly.
 
+import { offerAfterLive } from "../lib/recommend.js";
 import { Router } from "express";
 import db from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -103,6 +104,7 @@ router.post("/:id/publish", (req, res) => {
   for (const u of new Set([p.owner_user_id, p.created_by].filter((x) => x && x !== req.user.id))) {
     notify(u, "property_moderation", "Your listing is live", p.title, `/properties/${p.id}`);
   }
+  if (p.owner_user_id && p.owner_user_id !== req.user.id) offerAfterLive(p.id);
   audit(req, "property.approved", { entity: "property", entityId: p.id, meta: { by: "admin" } });
   res.json({ data: view(load(p.id)) });
 });

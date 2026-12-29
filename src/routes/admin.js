@@ -12,6 +12,7 @@ import { mapListing } from "../lib/properties.js";
 import { notify } from "../lib/notify.js";
 import { sendIfOpen, SITE, DASH } from "../lib/whatsapp.js";
 import { startWaiting } from "../lib/plans.js";
+import { offerAfterLive } from "../lib/recommend.js";
 import { refreshListing, checkBroker, trustOf } from "../lib/trust/index.js";
 
 const router = Router();
@@ -93,6 +94,7 @@ router.post("/properties/:id/moderate", (req, res) => {
   }
   const recipients = new Set([p.owner_user_id, p.created_by].filter(Boolean));
   for (const u of recipients) notify(u, "property_moderation", title, `${p.title}${note ? `: ${note}` : ""}`, `/properties/${p.id}`);
+  if (next === "approved") offerAfterLive(p.id);
   // Wrote to us on WhatsApp in the last day: tell the owner there too.
   const phone = db.prepare("SELECT phone FROM users WHERE id = ?").get(p.owner_user_id || p.created_by)?.phone;
   const news = {

@@ -45,6 +45,10 @@ export const TEMPLATES = () => ({
     body: "Namaste {{1}}, aapne {{2}} package dekha tha, par woh poora nahi hua.\n\nKoi sawaal tha ya kuch samajh nahi aaya? Isi chat mein pooch lijiye. Aage badhna ho to neeche se wahin pahunch jayenge.",
     url: ["Package dekhiye", `${DASH()}/packages`], example: ["Rahul", "Seller Boost"],
   },
+  hg_listing_live: {
+    body: "Namaste {{1}}, badhai ho! Aapki property live hai:\n\n{{2}}\n\nJaldi deal karni ho to aapke liye yeh package sahi rahega: {{3}}.\n\nLena zaroori nahi hai, aapki free listing chalti rahegi.",
+    url: ["Package dekhiye", `${DASH()}/properties?promote={{1}}`], example: ["Rahul", "2 BHK Apartment, Baner, Pune", "Premium Promotion, ₹999 for 30 days", "abc123"],
+  },
   hg_week_chai: week("Suniye {{1}}, chai ban gayi?\n\nEk cup chai jitni der mein apne sheher ke ghar dekh lijiye. Ghoomna sofe se, pasand dil se.", "Ghar dekhiye", `${SITE()}/properties`),
   hg_week_rent: week("Ek sawaal {{1}}: har mahine ki pehli tareekh ko sabse zyada khush kaun hota hai? Makaan malik!\n\nIs baar hisaab laga kar dekhiye: rent achha hai ya apne ghar ki EMI. Do minute ka kaam hai.", "EMI nikaliye", `${SITE()}/calculators`, "buyer"),
   hg_week_empty: week("Suniye {{1}}, khaali ghar bhi kuch kehta hai: mujhe rent par de do!\n\nGhar, plot ya dukaan khaali hai to HomiqueGuide par free mein list kijiye. Photos isi chat mein bhej kar bhi listing ho jati hai.", "Free listing", `${DASH()}/properties/new`),
@@ -196,6 +200,10 @@ export function queuePackages(now) {
     WHERE ${OK_USER} AND i.opened_at < ? AND i.opened_at > ? AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = u.id AND s.status IN ('pending','active'))`).all(iso(now - HOUR), iso(now - 3 * DAY));
   for (const r of rows) queue("package", r.phone, `${r.plan_code}:${r.opened_at.slice(0, 7)}`, "hg_package", [first(r.name), line(r.plan, 60)]);
 }
+// Sent once when a listing goes live (lib/recommend.js decides if and what).
+export function queueLiveOffer(user, p, offer) {
+  if (getConfig("wa_auto").package && optedIn(user.phone)) queue("package", user.phone, `live:${p.id}`, "hg_listing_live", [first(user.name), line([p.title, placeOf(p)].filter(Boolean).join(", ")), line(offer, 80)], p.id);
+}
 export function queueNearby(now) {
   const viewers = db.prepare(`SELECT u.id, u.phone, u.name, MAX(v.last_at) AS last_at, v.property_id FROM user_views v JOIN ${people("u.id = v.user_id")} WHERE ${OK_USER} GROUP BY u.id
     HAVING MAX(v.last_at) < ? AND MAX(v.last_at) > ?`).all(iso(now - 3 * HOUR), iso(now - 2 * DAY));
@@ -237,6 +245,7 @@ export function queueWeekly(now) {
 function stillFits(m) {
   if (m.kind === "listing") return db.prepare(`SELECT 1 FROM properties p WHERE p.id = ? AND ${DRAFT}`).get(m.ref);
   if (m.kind === "nearby") return db.prepare(`SELECT 1 FROM properties p WHERE p.id = ? AND ${LIVE}`).get(m.ref);
+  if (m.template === "hg_listing_live" && !db.prepare(`SELECT 1 FROM properties p WHERE p.id = ? AND ${LIVE}`).get(m.url)) return false;
   if (m.kind === "package") return !db.prepare("SELECT 1 FROM subscriptions s JOIN users u ON u.id = s.user_id WHERE u.phone = ? AND s.status IN ('pending','active')").get(m.phone);
   return true;
 }
