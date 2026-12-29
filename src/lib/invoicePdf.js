@@ -3,7 +3,7 @@ import PDFDocument from "pdfkit";
 
 // The built-in PDF fonts have no rupee sign or Indian scripts.
 const rs = (p) => `Rs. ${(p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
-const plain = (s) => String(s ?? "").replace(/[–—]/g, "-").replace(/₹/g, "Rs. ").replace(/[^\x20-\x7e\xa0-\xff]/g, "");
+const plain = (s) => String(s ?? "").replace(/[–—]/g, "-").replace(/₹/g, "Rs. ").replace(/[^\n\x20-\x7e\xa0-\xff]/g, "");
 
 export function invoicePdf(inv) {
   const d = JSON.parse(inv.data);

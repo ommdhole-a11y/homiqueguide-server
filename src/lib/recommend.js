@@ -29,7 +29,8 @@ export function recommendFor(userId, p, answers = {}, { again = false } = {}) {
   if (running.some((s) => s.property_id === p.id || s.audience === audience)) return null;
   const listings = db.prepare("SELECT COUNT(*) n FROM properties WHERE (owner_user_id = @u OR created_by = @u) AND deleted_at IS NULL").get({ u: userId }).n;
   const r = recommend({ audience, urgency: answers.urgency, need: answers.need, category: p.category, purpose: p.purpose, city: p.city || "", price: p.price || 0, listings });
-  if (!r || r.plan.price_paise === 0) return null;
+  // Nothing to offer when it is free, or when it has a price but cannot be bought yet.
+  if (!r || r.plan.price_paise === 0 || (r.plan.price_paise > 0 && !canBuy(r.plan))) return null;
   db.prepare(`INSERT INTO package_recommendations (id, user_id, property_id, plan_code, answers) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (user_id, property_id) WHERE property_id IS NOT NULL DO UPDATE SET plan_code = excluded.plan_code, answers = excluded.answers, updated_at = datetime('now')`).run(nanoid(), userId, p.id, r.plan.code, JSON.stringify(answers));
   return { audience, reason: r.reason, plan: { ...mapPlan(r.plan), canBuy: canBuy(r.plan) } };

@@ -1,0 +1,71 @@
+# Packages, payments and package leads
+
+India only. The UK and US sites have none of this.
+
+## Where things are
+
+| Part | Address |
+| --- | --- |
+| Advertise page, packages, compare, how it works, FAQs, refund policy | homiqueguide.com `/advertise-with-us`, `/packages`, `/packages/<category>`, `/packages/compare`, `/how-it-works`, `/faqs`, `/refund-policy` |
+| A broker's own page | homiqueguide.com `/dealers/<name>` (hidden from Google while it has no live listing) |
+| Choose, pay, orders, receipts, partner programme | Dashboard `/packages`, `/checkout`, `/orders`, `/orders/<id>`, `/partner-programme` |
+| Orders, refunds, package leads, prices, coupons, sales settings, figures | Admin `/packages` |
+| Partner applications and commission | Admin `/partner-programme` |
+
+Server code: `src/lib/plans.js` (prices, sales checks), `payments.js` (payment companies), `commerce.js`
+(orders, starting packages, leads, refunds), `invoicePdf.js`, `recommend.js`, `partners.js`, and the routes
+`routes/app/commerce.js`, `routes/adminCommerce.js`, `routes/publicCommerce.js`. Tables: migration 019 in
+`migrations3.js`. Money is stored in whole paise.
+
+## Before the first sale
+
+Nothing can be bought until every point is done. Admin > Packages and payments > Sales settings lists what is missing.
+
+1. **Business details**: legal name, address, state. Add the GSTIN and SAC code if registered. Without a GSTIN
+   the buyer gets a plain payment receipt with no tax, and packages with a GST rate cannot be sold.
+2. **Lead rules**: what counts as a lead, how leads are delivered, what happens if the number is not reached.
+   Brokers see these before paying, and each order keeps its own copy.
+3. **Refund rule** on every priced package. `/refund-policy` shows them and is hidden from Google until they exist.
+4. **WhatsApp alerts**: the broker packages promise them, but no code sends them. Tick the box only when the team
+   sends them. After giving leads, the admin panel shows a link that opens WhatsApp with the message ready.
+5. **A way to pay** (below).
+6. **Owner packages** (Featured ₹499, Premium ₹999, Boost ₹1,499) are proposals and hidden. Tick
+   "Show on the website" on each after the business approves it.
+7. Tick **Sales are open**.
+
+## Payment set-up
+
+Keys go in the server's environment file, never in code or chat.
+
+- **UPI by hand**: `UPI_ID`, `UPI_NAME`. The buyer pays, enters the reference, and staff approve it after
+  finding the money in the bank.
+- **Razorpay**: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. In the Razorpay panel add
+  the webhook `<API address>/api/public/payments/razorpay/webhook` with the payment and refund events. Start with
+  test keys. If the web server sends a Content-Security-Policy for the dashboard, allow `checkout.razorpay.com`
+  and `api.razorpay.com`.
+- `PAYMENTS_TEST=true` shows a pretend payment for local tests. It is ignored in production.
+
+A package starts only after the server has confirmed the payment itself (payment company, signed webhook, or staff
+for UPI). The same payment arriving twice starts one package. Wrong amounts and late or double payments land in
+Admin > Orders > Needs attention.
+
+## Package leads
+
+Staff give leads from Admin > Active packages and leads. A lead goes to one broker only, and is skipped when it is a
+repeat, already taken or over the package limit. The staff member must confirm the person agreed to be contacted by
+a partner broker. **The contact form says details are used only to answer the person, so call them first**, or change
+the form and the privacy policy before relying on it. Brokers can report a wrong lead within the days set in the lead
+rules; an accepted report does not count towards the package.
+
+## Not built
+
+- Repeating payments. Every package is one payment.
+- Cashfree, PayU or others. `payments.js` has one shape for payment companies; only Razorpay, UPI and the test one exist.
+- Razorpay has been tested only with simulated answers, never with a real key.
+- Automatic WhatsApp alerts.
+- Video and social posts, campaigns, priority support and team development are done by people. Admin >
+  Promotions tracks those attached to a listing.
+
+## Tests
+
+`npm test` (the money rules are in `test/commerce.test.js`).

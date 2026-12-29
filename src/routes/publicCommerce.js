@@ -9,6 +9,7 @@ import { cleanString, normalizeEmail, normalizePhone } from "../lib/validate.js"
 import { getConfig } from "../lib/config.js";
 import { hasEntitlement, mapPlan } from "../lib/plans.js";
 import { canBuy, handleEvent } from "../lib/commerce.js";
+import { recommend } from "../lib/recommend.js";
 import { apply } from "../lib/partners.js";
 import { addActivity } from "../lib/leads.js";
 import { notify } from "../lib/notify.js";
@@ -20,6 +21,13 @@ const router = Router();
 router.get("/india/plans", (_req, res) => {
   const { definition, delivery, unused, reportDays } = getConfig("lead_rules");
   res.json({ data: db.prepare("SELECT * FROM plans WHERE active = 1 ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), canBuy: canBuy(p) })), leadRules: definition ? { definition, delivery, unused, reportDays } : null });
+});
+
+// Which package fits, by the rules in the admin settings. Nothing is saved.
+router.get("/india/recommend", (req, res) => {
+  const q = req.query;
+  const r = recommend({ audience: String(q.audience || ""), urgency: String(q.urgency || ""), need: String(q.need || "") });
+  res.json({ data: r && { code: r.plan.code, name: r.plan.name, reason: r.reason } });
 });
 
 // Tells staff by email. Never blocks or fails the visitor's request.
