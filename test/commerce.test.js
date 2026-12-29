@@ -184,6 +184,7 @@ test("nothing can be sold until the business settings are complete", async () =>
   const list = (await client().call("GET", "/api/public/india/plans")).body;
   assert.deepEqual(list.data.filter((p) => p.audience === "agent").map((p) => [p.price, p.durationDays, p.leads]), [[3999, 30, "20–25"], [9999, 30, "40+"], [24999, 60, "90+"], [49999, 60, "180–200"]]);
   assert.ok(!list.data.some((p) => p.canBuy || ["owner_featured", "owner_premium", "owner_boost", "seller_boost"].includes(p.code)), "drafts are not public");
+  assert.deepEqual(list.data.filter((p) => p.audience === "developer").map((p) => [p.price, p.durationDays, p.leads]), [[49999, 60, ""], [99999, 90, ""], [199999, 180, ""]]);
   assert.equal((await buy(c, "agent_growth")).status, 409);
   // The written rules exist from the start: no GST, no refund, late leads still come.
   assert.equal(getPlan("agent_growth").gst_rate, 0);
@@ -381,6 +382,20 @@ test("package leads: consent, no repeats, limit, only the broker sees them, bad 
   db.prepare("UPDATE subscriptions SET status = 'refunded' WHERE id = ?").run(sub);
   db.prepare("DELETE FROM lead_allocations WHERE lead_id = 'pl7'").run();
   assert.equal((await give(["late2"])).status, 409);
+});
+
+test("builder package: featured places, company page and no lead promise", async () => {
+  const c = await signup("developer");
+  const o = await bought(c, "builder_launch");
+  assert.equal(o.package.status, "active");
+  const d = (await c.call("GET", "/api/app/packages")).body.data;
+  assert.deepEqual(d.featured, { allowed: 1, used: 0 });
+  assert.ok(d.page, "company page is included");
+  assert.equal(d.subscriptions[0].leads, null);
+  const ids = [];
+  for (let i = 0; i < 2; i++) ids.push((await liveListing(c)).id);
+  assert.equal((await c.call("POST", `/api/app/properties/${ids[0]}/feature`, { on: true })).status, 200);
+  assert.equal((await c.call("POST", `/api/app/properties/${ids[1]}/feature`, { on: true })).status, 402, "one place only");
 });
 
 test("suggestion after a listing: fits, never repeats after no, never for others", async () => {

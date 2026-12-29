@@ -2,7 +2,7 @@
 // coupons, promotions, lead allowances, recommendations and channel partners.
 // Same rules as migrations.js: never edit one that has shipped. Money is whole paise.
 import { LEAD_RULES, REFUND_RULE, REFUND_RULE_LEADS } from "./seed/packageRules.js";
-import { PACKAGES } from "./seed/packages.js";
+import { BUILDER_PACKAGES, PACKAGES } from "./seed/packages.js";
 
 export const COMMERCE_MIGRATIONS = (addColumn) => [
   {
@@ -172,6 +172,16 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
       if (!row || !JSON.parse(row.value).gstin) db.prepare("UPDATE plans SET gst_rate = 0").run();
       db.prepare("UPDATE plans SET refund_policy = CASE WHEN lead_min > 0 THEN ? ELSE ? END WHERE price_paise > 0 AND refund_policy = ''").run(REFUND_RULE_LEADS, REFUND_RULE);
       db.prepare("INSERT OR IGNORE INTO app_config (key, value) VALUES ('lead_rules', ?)").run(JSON.stringify(LEAD_RULES));
+    },
+  },
+  {
+    // Three priced builder packages instead of four quote-only ones (hidden, not deleted).
+    id: "021_builder_packages",
+    up(db) {
+      db.prepare("UPDATE plans SET active = 0 WHERE code IN ('dev_starter','dev_growth','dev_premium','dev_enterprise')").run();
+      const add = db.prepare(`INSERT OR IGNORE INTO plans (code, audience, name, description, price_paise, duration_days, gst_rate, features, entitlements, refund_policy, popular, active, sort_order)
+        VALUES (@code, 'developer', @name, @description, @price, @days, 0, @features, @entitlements, @refund, @popular, 1, @sort)`);
+      BUILDER_PACKAGES.forEach((p, i) => add.run({ code: p.code, name: p.name, description: p.description, price: p.price * 100, days: p.days, features: JSON.stringify(p.features), entitlements: JSON.stringify(p.entitlements), refund: REFUND_RULE, popular: p.popular ? 1 : 0, sort: 130 + i }));
     },
   },
 ];

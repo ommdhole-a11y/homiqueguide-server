@@ -34,8 +34,8 @@ export const DEFAULTS = {
     { audience: "agent", need: "medium", plan: "agent_growth", reason: "You need a steady flow of leads." },
     { audience: "agent", minListings: 10, plan: "agent_growth", reason: "You already manage many listings." },
     { audience: "agent", plan: "agent_starter_plan", reason: "A good first package for a broker." },
-    { audience: "developer", minListings: 3, plan: "dev_premium", reason: "You manage several projects." },
-    { audience: "developer", plan: "dev_growth", reason: "Fits one active project." },
+    { audience: "developer", minListings: 4, plan: "builder_elite", reason: "You manage several projects." },
+    { audience: "developer", plan: "builder_growth", reason: "Three months of promotion for active projects." },
   ],
 };
 

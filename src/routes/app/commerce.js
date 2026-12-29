@@ -61,7 +61,7 @@ router.post("/packages/:code/open", (req, res) => {
 // The broker's own page: homiqueguide.com/dealers/<slug>
 router.put("/landing-page", (req, res) => {
   const me = req.account.id;
-  if (!hasEntitlement(me, "landing_page")) return fail(res, 402, "A personal page is part of a broker package.");
+  if (!hasEntitlement(me, "landing_page")) return fail(res, 402, "A personal page is part of a broker or builder package.");
   const slug = placeSlug(str(req.body?.slug, 60));
   if (!/^[a-z0-9][a-z0-9-]{2,49}$/.test(slug)) return fail(res, 400, "Use 3 to 50 letters or numbers for the address.", { fields: { slug: "3 to 50 letters or numbers." } });
   if (db.prepare("SELECT 1 FROM user_profiles WHERE page_slug = ? AND user_id <> ?").get(slug, me)) return fail(res, 409, "This address is taken.", { fields: { slug: "Already taken." } });

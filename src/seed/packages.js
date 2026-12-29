@@ -27,3 +27,14 @@ export const PACKAGES = [
   { code: "partner_growth", audience: "partner", name: "Growth Partner", description: "For active partners.", days: 365, features: ["Everything in Verified Partner", "Business reports", "Training support"] },
   { code: "partner_premium", audience: "partner", name: "Premium Partnership", description: "For established businesses.", days: 365, features: ["Everything in Growth Partner", "Priority support"] },
 ];
+
+// Builder packages (migration 021). They replace the four quote-only ones above.
+// Posts, videos, campaigns, page set-up and reports are done by our team.
+// No number of leads is promised.
+const TOOLS = ["Company page with all your projects", "Buyer enquiry CRM with lead score", "Answers from your brochure on the project page", "Enquiry download for Excel", "Monthly report of views and enquiries"];
+const build = (n) => ({ featured_count: n, landing_page: true, project_qa: true, ai_lead_score: true, crm_export: true });
+export const BUILDER_PACKAGES = [
+  { code: "builder_launch", name: "Project Launch", description: "One project, presented properly from day one.", price: 49999, days: 60, features: ["1 project featured in search", "1 project page set up by our team", "4 social media posts", ...TOOLS], entitlements: build(1) },
+  { code: "builder_growth", name: "Project Growth", description: "Three months of steady promotion for active projects.", price: 99999, days: 90, popular: true, features: ["3 projects featured in search", "3 project pages set up by our team", "10 social media posts", "1 project video", "1 promotional campaign", ...TOOLS, "Priority support"], entitlements: build(3) },
+  { code: "builder_elite", name: "Builder Elite", description: "Six months for a company with many projects.", price: 199999, days: 180, features: ["10 projects featured in search", "10 project pages set up by our team", "24 social media posts", "3 project videos", "3 promotional campaigns", ...TOOLS, "Priority support", "One contact person for your company", "Monthly review call"], entitlements: build(10) },
+];
