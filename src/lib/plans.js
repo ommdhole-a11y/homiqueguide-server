@@ -122,7 +122,7 @@ export function runPackages() {
       for (const p of db.prepare(`SELECT p.id FROM properties p WHERE (p.owner_user_id = @u OR p.created_by = @u) AND p.featured_until > @now AND NOT ${OWN_PROMO} ORDER BY p.featured_until DESC`).all({ u: s.user_id, now })) if (keep-- <= 0) db.prepare("UPDATE properties SET featured_until = NULL WHERE id = ?").run(p.id);
     })();
     const got = s.lead_min ? leadsDelivered(s.id) : 0;
-    notify(s.user_id, "package", `${s.name} has ended`, missed ? "The visit target was not met. Our team will contact you about the refund." : s.lead_min ? `${got} package leads were delivered.` : "", "/packages");
+    notify(s.user_id, "package", `${s.name} has ended`, missed ? "The visit target was not met. Our team will contact you about the refund." : s.lead_min ? (got < s.lead_min ? `${got} of ${s.lead_min} leads were delivered. We keep sending the rest at no extra cost.` : `${got} package leads were delivered.`) : "", "/packages");
   }
   startWaiting();
 }

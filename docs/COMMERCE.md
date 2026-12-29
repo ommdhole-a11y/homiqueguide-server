@@ -19,6 +19,10 @@ Server code: `src/lib/plans.js` (prices, sales checks), `payments.js` (payment c
 
 ## Before the first sale
 
+First texts for points 2 and 3 are in `src/seed/packageRules.js` (migration 020): no refunds, and leads still missing at the
+end date are sent later at no extra cost. GST is 0 on every package because the business is not registered. After
+registration, save the GSTIN and set the GST percent on each package.
+
 Nothing can be bought until every point is done. Admin > Packages and payments > Sales settings lists what is missing.
 
 1. **Business details**: legal name, address, state. Add the GSTIN and SAC code if registered. Without a GSTIN
@@ -52,7 +56,7 @@ Admin > Orders > Needs attention.
 ## Package leads
 
 Staff give leads from Admin > Active packages and leads. A lead goes to one broker only, and is skipped when it is a
-repeat, already taken or over the package limit. The staff member must confirm the person agreed to be contacted by
+repeat, already taken or over the package limit. After the end date, only leads missing from the minimum can be given. The staff member must confirm the person agreed to be contacted by
 a partner broker. **The contact form says details are used only to answer the person, so call them first**, or change
 the form and the privacy policy before relying on it. Brokers can report a wrong lead within the days set in the lead
 rules; an accepted report does not count towards the package.

@@ -168,7 +168,7 @@ const billing = { name: "Asha Rao", email: "asha@test.dev", phone: "9876543210",
 function openSales(extra = {}) {
   assert.equal(setConfig("commerce", { ...SELLER, ...extra }), null);
   assert.equal(setConfig("lead_rules", RULES), null);
-  db.prepare("UPDATE plans SET refund_policy = 'Seven days.', active = 1").run();
+  db.prepare("UPDATE plans SET refund_policy = 'Seven days.', active = 1, gst_rate = 18").run();
 }
 const buy = (c, plan, extra = {}) => c.call("POST", "/api/app/orders", { plan, billing, accept: true, provider: "test", ...extra });
 async function bought(c, plan, extra) {
@@ -185,7 +185,12 @@ test("nothing can be sold until the business settings are complete", async () =>
   assert.deepEqual(list.data.filter((p) => p.audience === "agent").map((p) => [p.price, p.durationDays, p.leads]), [[3999, 30, "20–25"], [9999, 30, "40+"], [24999, 60, "90+"], [49999, 60, "180–200"]]);
   assert.ok(!list.data.some((p) => p.canBuy || ["owner_featured", "owner_premium", "owner_boost", "seller_boost"].includes(p.code)), "drafts are not public");
   assert.equal((await buy(c, "agent_growth")).status, 409);
-  assert.ok(salesBlockers(getPlan("agent_growth")).length >= 5);
+  // The written rules exist from the start: no GST, no refund, late leads still come.
+  assert.equal(getPlan("agent_growth").gst_rate, 0);
+  assert.match(getPlan("agent_growth").refund_policy, /Payments are final[^]*keep sending leads/);
+  assert.doesNotMatch(getPlan("owner_boost").refund_policy, /leads/);
+  assert.ok(!salesBlockers(getPlan("agent_growth")).some((b) => /GST|refund|lead rules/.test(b)));
+  assert.match(salesBlockers(getPlan("agent_growth")).join(), /switched off[^]*business name/);
   openSales({ whatsappAlerts: false });
   assert.match(salesBlockers(getPlan("agent_growth")).join(), /WhatsApp/);
   openSales();
@@ -366,6 +371,16 @@ test("package leads: consent, no repeats, limit, only the broker sees them, bad 
   assert.equal((await admin("POST", "/api/admin/lead-disputes/pl1", { accept: true })).status, 200);
   assert.equal((await c.call("GET", "/api/app/packages")).body.data.subscriptions[0].leads.delivered, 24);
   assert.equal((await give(["pl26"])).body.data.done, 1);
+  // After the end date: nothing more once the minimum is met, else only what is missing.
+  db.prepare("UPDATE subscriptions SET status = 'expired', ends_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(sub);
+  add.run("late1", "Late One", "+919700000001");
+  add.run("late2", "Late Two", "+919700000002");
+  assert.equal((await give(["late1"])).status, 409);
+  db.prepare("DELETE FROM lead_allocations WHERE lead_id IN ('pl0','pl2','pl3','pl4','pl5','pl6')").run();
+  assert.equal((await give(["late1", "late2"])).body.data.done, 1, "19 of 20: one is owed");
+  db.prepare("UPDATE subscriptions SET status = 'refunded' WHERE id = ?").run(sub);
+  db.prepare("DELETE FROM lead_allocations WHERE lead_id = 'pl7'").run();
+  assert.equal((await give(["late2"])).status, 409);
 });
 
 test("suggestion after a listing: fits, never repeats after no, never for others", async () => {

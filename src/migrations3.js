@@ -1,6 +1,7 @@
 // Package sales: plans for four audiences, orders, payments, invoices, refunds,
 // coupons, promotions, lead allowances, recommendations and channel partners.
 // Same rules as migrations.js: never edit one that has shipped. Money is whole paise.
+import { LEAD_RULES, REFUND_RULE, REFUND_RULE_LEADS } from "./seed/packageRules.js";
 import { PACKAGES } from "./seed/packages.js";
 
 export const COMMERCE_MIGRATIONS = (addColumn) => [
@@ -160,6 +161,17 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
         leadMin: null, leadMax: null, ...p, price: p.price == null ? null : p.price * 100, features: JSON.stringify(p.features),
         entitlements: JSON.stringify(p.entitlements || {}), popular: p.popular ? 1 : 0, active: p.active ? 1 : 0, sort: 100 + i,
       }));
+    },
+  },
+  {
+    // The business is not registered for GST, so no price may say it holds GST.
+    // Anything staff already typed is kept.
+    id: "020_package_rules",
+    up(db) {
+      const row = db.prepare("SELECT value FROM app_config WHERE key = 'commerce'").get();
+      if (!row || !JSON.parse(row.value).gstin) db.prepare("UPDATE plans SET gst_rate = 0").run();
+      db.prepare("UPDATE plans SET refund_policy = CASE WHEN lead_min > 0 THEN ? ELSE ? END WHERE price_paise > 0 AND refund_policy = ''").run(REFUND_RULE_LEADS, REFUND_RULE);
+      db.prepare("INSERT OR IGNORE INTO app_config (key, value) VALUES ('lead_rules', ?)").run(JSON.stringify(LEAD_RULES));
     },
   },
 ];

@@ -138,7 +138,10 @@ router.get("/subscriptions/:id/leads", (req, res) => {
 router.post("/subscriptions/:id/leads", (req, res) => {
   const s = db.prepare("SELECT s.*, l.name FROM subscriptions s JOIN plans l ON l.code = s.plan_code WHERE s.id = ?").get(req.params.id);
   if (!s || !s.lead_min) return bad(res, "This package has no leads.", 404);
-  if (s.status !== "active" || s.ends_at <= new Date().toISOString()) return bad(res, "This package is not running.", 409);
+  // After the end date only the leads still missing from the promised minimum may be given.
+  const running = s.status === "active" && s.ends_at > new Date().toISOString();
+  const cap = running ? s.lead_max : s.lead_min;
+  if (!running && !(["active", "expired"].includes(s.status) && leadsDelivered(s.id) < s.lead_min)) return bad(res, "This package is not running.", 409);
   // Contact details may go to a broker only when the person said yes to that.
   if (req.body?.consent !== true) return bad(res, "Confirm that these people agreed to be contacted by a partner broker.");
   const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))].slice(0, 200);
@@ -150,7 +153,7 @@ router.post("/subscriptions/:id/leads", (req, res) => {
       const l = db.prepare(`SELECT l.* FROM leads l WHERE l.id = ? AND ${FREE_LEAD}`).get(id);
       const again = l && db.prepare("SELECT 1 FROM lead_allocations a JOIN leads x ON x.id = a.lead_id WHERE a.user_id = ? AND x.phone = ? AND a.status <> 'replaced' AND a.created_at > datetime('now', ?)").get(s.user_id, l.phone, `-${duplicateDays} days`);
       if (!l || again || db.prepare("SELECT 1 FROM lead_allocations WHERE lead_id = ?").get(id)) { skipped.push({ id, reason: !l ? "Not available" : again ? "This person was already given to this broker" : "Already given" }); continue; }
-      if (s.lead_max && leadsDelivered(s.id) >= s.lead_max) { skipped.push({ id, reason: "The package is full" }); continue; }
+      if (cap && leadsDelivered(s.id) >= cap) { skipped.push({ id, reason: "The package is full" }); continue; }
       db.prepare("INSERT INTO lead_allocations (lead_id, subscription_id, user_id, delivered_by) VALUES (?, ?, ?, ?)").run(id, s.id, s.user_id, req.user.id);
       db.prepare("UPDATE leads SET assigned_to = ? WHERE id = ?").run(s.user_id, id);
       addActivity(id, req.user.id, "assign", `Given with the ${s.name} package`, { subscription: s.id });
