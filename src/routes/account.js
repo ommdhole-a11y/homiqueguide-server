@@ -52,6 +52,7 @@ import {
 } from "../lib/accounts.js";
 import { optIn, optedIn, forget, welcomeWhatsApp } from "../lib/waCampaign.js";
 import { smsConfigured, smsIsDevMode, sendOtpSms } from "../services/sms.js";
+import { emailAddressProblem } from "../lib/emailAddress.js";
 import { emailConfigured, emailIsDevMode, sendPasswordResetEmail, sendWelcomeEmail, sendOtpEmail } from "../services/email.js";
 
 const router = Router();
@@ -157,6 +158,8 @@ router.post("/otp/email/send", limitOtp, async (req, res) => {
   if (!EMAIL_OTP_PURPOSES.includes(purpose)) return fail(res, 400, "Unknown request.");
   if (!email) return fail(res, 400, "Enter a valid email address.");
   if (!emailConfigured()) return fail(res, 503, "Email codes are not available yet.");
+  const badAddress = purpose === "signup" ? emailAddressProblem(email) : null;
+  if (badAddress) return fail(res, 400, badAddress, { fields: { email: badAddress } });
 
   const existing = getUserByEmail(email);
   if (purpose === "signup" && existing) {
@@ -178,7 +181,7 @@ router.post("/otp/email/send", limitOtp, async (req, res) => {
 
   const code = issueOtp(target, purpose);
   try {
-    await sendOtpEmail(email, code, purpose);
+    if (!(await sendOtpEmail(email, code, purpose))) throw new Error("the address cannot receive mail");
   } catch (err) {
     console.error("Email OTP send failed:", err.message);
     return fail(res, 502, "We could not send the code. Please try again.");
@@ -224,6 +227,7 @@ router.post("/register", limitRegister, async (req, res) => {
 
   if (name.length < 2) errors.name = "Enter your full name.";
   if (!email) errors.email = "Enter a valid email address.";
+  else if (emailAddressProblem(email)) errors.email = emailAddressProblem(email);
   if (!phone) errors.phone = "Enter a valid mobile number.";
   const pw = passwordProblem(b.password);
   if (pw) errors.password = pw;

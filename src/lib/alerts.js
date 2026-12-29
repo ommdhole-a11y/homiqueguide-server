@@ -127,7 +127,7 @@ export async function weeklyReports() {
       to: u.email, subject: "Your listings this week",
       text: `${rows.map((r) => `${r.p.title}: ${r.views} views, ${r.leads} enquiries.${r.tip ? ` Tip: ${r.tip}` : ""}`).join("\n")}\n\n${DASH()}/properties\nStop these: Notifications > Preferences.`,
       html: `<p>Hi ${h(u.name)},</p><ul>${rows.map((r) => `<li><strong>${h(r.p.title)}</strong>: ${r.views} views, ${r.leads} enquiries.${r.tip ? `<br>Tip: ${h(r.tip)}` : ""}</li>`).join("")}</ul><p><a href="${DASH()}/properties">Open my listings</a></p><p style="font-size:12px;color:#888">Stop these in Notifications &gt; Preferences.</p>`,
-    }).then(() => n++).catch((e) => console.error("Weekly report failed:", e.message));
+    }).then((sent) => sent && n++).catch((e) => console.error("Weekly report failed:", e.message));
   }
   return n;
 }

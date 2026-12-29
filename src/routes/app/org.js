@@ -201,13 +201,13 @@ router.post("/organizations/:id/invitations", loadOrg, adminOnly, async (req, re
   let emailed = false;
   if (email && (emailConfigured() || emailIsDevMode())) {
     try {
-      await sendEmail({
+      const sent = await sendEmail({
         to: email,
         subject: `${req.account.name} invited you to ${req.org.name} on HomiqueGuide`,
         text: `You have been invited to join ${req.org.name} as ${role}.\n\nAccept: ${link}\n\nThe link works for ${INVITE_DAYS} days.`,
         html: `<p>You have been invited to join <strong>${req.org.name.replace(/</g, "&lt;")}</strong> as ${role}.</p><p><a href="${link}">Accept the invitation</a></p><p>The link works for ${INVITE_DAYS} days.</p>`,
       });
-      emailed = emailConfigured();
+      emailed = sent && emailConfigured();
     } catch (e) {
       console.error("Invite email failed:", e.message);
     }

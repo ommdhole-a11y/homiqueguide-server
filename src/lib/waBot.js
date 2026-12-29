@@ -2,6 +2,7 @@
 // the team, and a full property upload with photos. Every message in a flow
 // updates one small record per phone (wa_contacts: step + data), so a chat can
 // stop and go on later. Free text works at any step.
+import { emailAddressProblem } from "./emailAddress.js";
 import db from "../db.js";
 import { audit } from "./security.js";
 import { smartSearch } from "./search.js";
@@ -396,6 +397,7 @@ async function listText(c, text) {
     const raw = /[^\s,;<>]+@[^\s,;<>]+/.exec(text)?.[0];
     const email = normalizeEmail(raw);
     if (!email) return askList(c, false, "Sahi email nahi mila.");
+    if (emailAddressProblem(email)) return askList(c, false, "Yeh Gmail address sahi nahi lag raha. Spelling dekhkar dobara likhiye.");
     if (getUserByEmail(email)) return askList(c, false, "Is email se pehle se account hai. Doosra email likhiye, ya us account mein login karke Profile mein yeh mobile number jodiye.");
     const name = cleanString(text.replace(raw, " ").replace(/[,;<>]|\b(name|naam|email|mail|mera|hai|is|my)\b/gi, " ").replace(/\s+/g, " "), 80) || c.name;
     if (!name || name.length < 2 || /\d{5,}/.test(name)) return askList(c, false, "Naam bhi likhiye.");

@@ -4,6 +4,7 @@
 
 import nodemailer from "nodemailer";
 import { isProduction } from "../lib/security.js";
+import { isUndeliverable } from "../lib/emailAddress.js";
 
 let transport = null;
 
@@ -44,13 +45,19 @@ function layout(title, bodyHtml) {
   </td></tr></table></body></html>`;
 }
 
+// Resolves to true when the mail went out, false when the address cannot receive mail.
 export async function sendEmail({ to, subject, text, html, attachments }) {
   if (emailIsDevMode()) {
     console.log(`[dev email] To: ${to} | ${subject}\n${text}`);
-    return;
+    return true;
   }
   if (!emailConfigured()) throw new Error("Email is not configured.");
+  if (await isUndeliverable(to)) {
+    console.warn("Email skipped: the address cannot receive mail.");
+    return false;
+  }
   await getTransport().sendMail({ from: process.env.MAIL_FROM, to, subject, text, html, attachments });
+  return true;
 }
 
 export function sendPasswordResetEmail(to, name, link) {
