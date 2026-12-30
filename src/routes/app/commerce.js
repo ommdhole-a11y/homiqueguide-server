@@ -64,8 +64,11 @@ router.put("/landing-page", (req, res) => {
   if (!hasEntitlement(me, "landing_page")) return fail(res, 402, "A personal page is part of a broker or builder package.");
   const slug = placeSlug(str(req.body?.slug, 60));
   if (!/^[a-z0-9][a-z0-9-]{2,49}$/.test(slug)) return fail(res, 400, "Use 3 to 50 letters or numbers for the address.", { fields: { slug: "3 to 50 letters or numbers." } });
-  if (db.prepare("SELECT 1 FROM user_profiles WHERE page_slug = ? AND user_id <> ?").get(slug, me)) return fail(res, 409, "This address is taken.", { fields: { slug: "Already taken." } });
+  if (db.prepare("SELECT 1 FROM user_profiles WHERE (page_slug = @slug OR EXISTS (SELECT 1 FROM json_each(old_page_slugs) WHERE value = @slug)) AND user_id <> @me").get({ slug, me })) return fail(res, 409, "This address is taken.", { fields: { slug: "Already taken." } });
+  const was = db.prepare("SELECT page_slug, old_page_slugs FROM user_profiles WHERE user_id = ?").get(me);
+  const old = [...new Set([...JSON.parse(was?.old_page_slugs || "[]"), was?.page_slug])].filter((s) => s && s !== slug);
   db.prepare("INSERT INTO user_profiles (user_id, page_slug, page_on) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET page_slug = excluded.page_slug, page_on = excluded.page_on").run(me, slug, req.body?.on === false ? 0 : 1);
+  db.prepare("UPDATE user_profiles SET old_page_slugs = ? WHERE user_id = ?").run(JSON.stringify(old), me);
   audit(req, "dealer_page.saved", { entity: "user", entityId: me, meta: { slug } });
   res.json({ data: { slug, on: req.body?.on !== false } });
 });

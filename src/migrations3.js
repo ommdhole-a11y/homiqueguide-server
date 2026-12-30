@@ -199,6 +199,8 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
         );
       `);
       addColumn(db, "leads", "builder_id", "TEXT");
+      // Broker page addresses used before: printed QR cards keep working.
+      addColumn(db, "user_profiles", "old_page_slugs", "TEXT NOT NULL DEFAULT '[]'");
       db.exec("CREATE INDEX idx_leads_builder ON leads (builder_id) WHERE builder_id IS NOT NULL");
     },
   },

@@ -11,6 +11,7 @@ import { hasEntitlement, mapPlan } from "../lib/plans.js";
 import { canBuy, handleEvent } from "../lib/commerce.js";
 import { builderProjects, mapBuilder, publicBuilder } from "../lib/builders.js";
 import { qrCard } from "../lib/qrCard.js";
+import { dealerBySlug, dealerListings, qrSubject } from "../lib/qrSubjects.js";
 import { recommend } from "../lib/recommend.js";
 import { apply } from "../lib/partners.js";
 import { addActivity } from "../lib/leads.js";
@@ -103,15 +104,10 @@ router.post("/india/partner-application", limitForm, loadAccount, (req, res) => 
 
 // ------------------------------------------------ broker pages
 
-function dealerBySlug(slug) {
-  const u = db.prepare("SELECT u.id, u.name, p.company_name, p.city, p.state, p.avatar_url, p.verified_at, p.page_slug FROM user_profiles p JOIN users u ON u.id = p.user_id WHERE p.page_slug = ? AND p.page_on = 1 AND u.status = 'active' AND u.deleted_at IS NULL").get(String(slug || "").slice(0, 60));
-  return u && hasEntitlement(u.id, "landing_page") ? u : null;
-}
 router.get("/india/dealers/:slug", (req, res) => {
   const u = dealerBySlug(req.params.slug);
   if (!u) return res.status(404).json({ error: "Page not found." });
-  const rows = db.prepare("SELECT * FROM properties WHERE region = 'India' AND status = 'Active' AND paused = 0 AND deleted_at IS NULL AND (owner_user_id = @u OR created_by = @u) ORDER BY updated_at DESC LIMIT 60").all({ u: u.id });
-  res.json({ data: { slug: u.page_slug, name: u.company_name || u.name, person: u.company_name ? u.name : "", city: u.city || "", state: u.state || "", photoUrl: u.avatar_url || "", verified: Boolean(u.verified_at), listings: mapProperties(rows) } });
+  res.json({ data: { slug: u.page_slug, name: u.company_name || u.name, person: u.company_name ? u.name : "", city: u.city || "", state: u.state || "", photoUrl: u.avatar_url || "", verified: Boolean(u.verified_at), listings: mapProperties(dealerListings(u.id)) } });
 });
 
 // ------------------------------------------------ builder pages
@@ -126,14 +122,16 @@ router.get("/india/builders/:slug", (req, res) => {
   res.json({ data: { ...mapBuilder(b), projects: mapProperties(builderProjects(b)) } });
 });
 
-const limitCard = rateLimit({ name: "builder-qr", limit: 200, windowMs: 60 * 60_000 });
-router.get("/india/builders/:slug/:file(qr.png|qr.pdf|qr-code.png)", limitCard, async (req, res) => {
-  const b = publicBuilder(req.params.slug);
-  if (!b) return res.status(404).json({ error: "Page not found." });
+// ------------------------------------------------ QR cards
+
+const limitCard = rateLimit({ name: "qr-card", limit: 200, windowMs: 60 * 60_000 });
+router.get("/india/:type(builders|dealers|properties)/:slug/:file(qr.png|qr.pdf|qr-code.png)", limitCard, async (req, res) => {
+  const page = qrSubject(req.params.type, req.params.slug);
+  if (!page) return res.status(404).json({ error: "Page not found." });
   const kind = { "qr.png": "png", "qr.pdf": "pdf", "qr-code.png": "code" }[req.params.file];
-  const file = await qrCard(b, kind);
+  const file = await qrCard(page, kind);
   res.set({ "Content-Type": kind === "pdf" ? "application/pdf" : "image/png", "Cache-Control": "public, max-age=300", "Cross-Origin-Resource-Policy": "cross-origin" });
-  if (req.query.download) res.attachment(`${b.slug}-${kind === "code" ? "qr-code.png" : `qr-card.${kind}`}`);
+  if (req.query.download) res.attachment(`${page.slug}-${kind === "code" ? "qr-code.png" : `qr-card.${kind}`}`);
   res.send(file);
 });
 

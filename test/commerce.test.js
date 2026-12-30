@@ -504,6 +504,14 @@ test("broker page: only with a package, only live homes, no phone number", async
   await bought(c, "agent_starter_plan");
   assert.equal((await c.call("PUT", "/api/app/landing-page", { slug: "Asha Homes" })).body.data.slug, "asha-homes");
   await liveListing(c);
+  // A QR card printed with an earlier address still opens the page, and nobody else can take that address.
+  assert.equal((await c.call("PUT", "/api/app/landing-page", { slug: "asha-new" })).status, 200);
+  assert.equal((await client().call("GET", "/api/public/india/dealers/asha-homes")).body.data.slug, "asha-new");
+  assert.equal((await c.call("PUT", "/api/app/landing-page", { slug: "asha-homes" })).status, 200);
+  const page = (await c.call("GET", "/api/app/analytics/overview")).body.data.page;
+  assert.deepEqual([page.type, page.slug], ["dealers", "asha-homes"]);
+  const qr = await fetch(`${base}/api/public/india/dealers/asha-homes/qr.png`);
+  assert.deepEqual([qr.status, qr.headers.get("content-type")], [200, "image/png"]);
   const r = await client().call("GET", "/api/public/india/dealers/asha-homes");
   assert.equal(r.body.data.listings.length, 1);
   assert.ok(!JSON.stringify(r.body).includes(c.phone));

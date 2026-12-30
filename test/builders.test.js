@@ -10,7 +10,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-builders-"));
 Object.assign(process.env, { DATA_DIR: dataDir, JWT_SECRET: "test-secret-that-is-long-enough-for-checks-123456", NODE_ENV: "test", SMS_PROVIDER: "console" });
 const { default: db } = await import("../src/db.js");
 const { createApp } = await import("../src/app.js");
-const { ownBuilderPage } = await import("../src/lib/builders.js");
+const { ownPage } = await import("../src/lib/qrSubjects.js");
 const { resetRateLimits } = await import("../src/lib/security.js");
 const sharp = (await import("sharp")).default;
 const jsQR = (await import("jsqr")).default;
@@ -84,6 +84,11 @@ test("the QR card opens the page, and an old address keeps working", async () =>
   const pdf = await get("sahyog-homes/qr.pdf");
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
   assert.equal((await get("nobody/qr.png")).status, 404);
+  // Every live property has a card too; a draft has none.
+  const home = await fetch(`${base}/api/public/india/properties/p5/qr.png`);
+  const px = await sharp(Buffer.from(await home.arrayBuffer())).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(jsQR(new Uint8ClampedArray(px.data), px.info.width, px.info.height)?.data, "https://homiqueguide.com/properties/p5?utm_source=qr");
+  assert.equal((await fetch(`${base}/api/public/india/properties/p4/qr.png`)).status, 404);
   await call("PUT", `/api/admin/builders/${id}`, { ...PAGE, slug: "sahyog-new" }, "admin1");
   assert.equal((await call("GET", "/api/public/india/builders/sahyog-homes")).body.data.slug, "sahyog-new");
   assert.equal((await call("POST", "/api/admin/builders", PAGE, "admin1")).body.fields.slug, "Another builder page has this address.", "a printed address is never given away");
@@ -108,7 +113,7 @@ test("an enquiry is kept for this builder, never given to brokers or another mem
   await ask({ phone: "9833333333" });
   assert.equal(db.prepare("SELECT owner_user_id FROM leads WHERE phone = '+919833333333'").get().owner_user_id, "sahyog");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id = 'sahyog'").get().n, 1);
-  assert.deepEqual(ownBuilderPage("other"), null);
-  assert.deepEqual([ownBuilderPage("sahyog").slug, ownBuilderPage("sahyog").projects], ["sahyog-homes", 3]);
+  assert.equal(ownPage("other"), null);
+  assert.deepEqual([ownPage("sahyog").type, ownPage("sahyog").slug, ownPage("sahyog").count], ["builders", "sahyog-homes", 3]);
   assert.equal((await call("GET", "/api/admin/builders", null, "admin1")).body.data.builders[0].enquiries, 4);
 });

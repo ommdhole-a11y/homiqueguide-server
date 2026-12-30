@@ -1,5 +1,5 @@
 // Phase 6: numbers for the role dashboards, computed from real rows only.
-import { ownBuilderPage } from "../../lib/builders.js";
+import { ownPage } from "../../lib/qrSubjects.js";
 import { Router } from "express";
 import db from "../../db.js";
 import { PROPERTY_SCOPE, LEAD_SCOPE, memberships } from "../../lib/access.js";
@@ -116,7 +116,7 @@ router.get("/analytics/overview", (req, res) => {
       followUpsOverdue,
       buyer,
       developer,
-      builderPage: ownBuilderPage(me),
+      page: ownPage(me),
       partner,
     },
   });

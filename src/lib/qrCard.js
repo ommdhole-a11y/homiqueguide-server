@@ -1,5 +1,5 @@
-// The QR card of a builder page: logo, name, a QR code that opens the page,
-// phone and address. PNG for WhatsApp and screens, PDF (A4) for printing.
+// The QR card of a public page (lib/qrSubjects.js says what is on it): logo or
+// photo, name and a QR code that opens the page. PNG for WhatsApp and screens, PDF (A4) for printing.
 // Text is drawn as shapes from our own font file, so the server needs no fonts.
 import fs from "fs";
 import * as fontkit from "fontkit";
@@ -53,9 +53,8 @@ function wrap(text, size, weight, width, max) {
   return out;
 }
 
-const pageLink = (b) => `${SITE()}/builders/${b.slug}`;
-const codeLink = (b) => `${pageLink(b)}?utm_source=qr`;
-const phoneText = (p) => (/^\+91\d{10}$/.test(p) ? `+91 ${p.slice(3, 8)} ${p.slice(8)}` : p);
+const pageLink = (s) => `${SITE()}${s.path}`;
+const codeLink = (s) => `${pageLink(s)}?utm_source=qr`;
 
 // Square code with our mark in the middle. Level Q still reads with a quarter
 // of it covered; the mark covers about 4%.
@@ -80,39 +79,48 @@ const pngUri = async (input, w, h, opts) => `data:image/png;base64,${(await shar
 async function draw(b, scale) {
   const parts = [`<rect width="${W}" height="${H}" fill="#fff"/><rect width="${W}" height="18" fill="${BRAND}"/>`];
   // 1. Who it is
-  const input = b.logo_url ? await readImage(b.logo_url).catch(() => null) : null;
+  const url = b.photo || b.image;
+  const input = url ? await readImage(url).catch(() => null) : null;
   let y = 78;
-  if (input) {
+  if (input && b.photo) {
+    // Whole photo over a blurred copy of itself, as on the website.
+    const back = await sharp(input).resize(W, 470, { fit: "cover" }).blur(24).modulate({ brightness: 0.7 }).toBuffer();
+    const front = await sharp(input).resize(W, 470, { fit: "inside" }).toBuffer();
+    const jpg = await sharp(back).composite([{ input: front }]).jpeg({ quality: 88 }).toBuffer();
+    parts.push(`<image href="data:image/jpeg;base64,${jpg.toString("base64")}" y="18" width="${W}" height="470"/>`);
+    y = 310;
+  } else if (input) {
     parts.push(`<image href="${await pngUri(input, 1040, 380)}" x="${W / 2 - 260}" y="${y}" width="520" height="190"/>`);
   } else {
-    const first = b.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+    const first = b.title.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
     parts.push(`<rect x="${W / 2 - 85}" y="${y + 10}" width="170" height="170" rx="44" fill="#F1EBFE"/>${line(first, y + 122, 80, 800, BRAND)}`);
   }
   y += 190;
-  const size = [76, 64, 54].find((s) => wrap(b.name, s, 800, 1060, 9).length <= (s === 76 ? 1 : 2)) || 48;
-  for (const t of wrap(b.name, size, 800, 1060, 2)) parts.push(line(t, (y += size * 1.12), size, 800, INK));
-  if (b.tagline) {
+  const size = [76, 64, 54].find((s) => wrap(b.title, s, 800, 1060, 9).length <= (s === 76 ? 1 : 2)) || 48;
+  for (const t of wrap(b.title, size, 800, 1060, 2)) parts.push(line(t, (y += size * 1.12), size, 800, INK));
+  if (b.sub) {
     y += 18;
-    for (const t of wrap(b.tagline, 32, 400, 980, size === 76 ? 2 : 1)) parts.push(line(t, (y += 46), 32, 400, GREY));
+    for (const t of wrap(b.sub, 32, 400, 980, size === 76 ? 2 : 1)) parts.push(line(t, (y += 46), 32, 400, GREY));
   }
   // 2. The code, on the space left above the contact block
-  const bottom = b.address ? 1290 : 1330;
+  const address = b.lines.filter(Boolean).join(", ");
+  const bottom = address ? 1290 : 1330;
   const box = Math.min(720, bottom - y - 125);
   const top = y + 38 + (bottom - y - 125 - box) / 2;
   const pad = 46; // the clear edge a scanner needs
   parts.push(`<rect x="${(W - box) / 2}" y="${top}" width="${box}" height="${box}" rx="40" fill="#fff" stroke="#DDD5F7" stroke-width="5"/>`);
   parts.push(qrShape(codeLink(b), (W - box) / 2 + pad, top + pad, box - pad * 2, await pngUri(fs.readFileSync(asset("logo-mark.svg")), 400, 400, { density: 300 })));
-  parts.push(line("Scan to see our projects, prices and photos", top + box + 62, 40, 700, INK));
+  parts.push(line(b.scan, top + box + 62, 40, 700, INK));
   // 3. Contact
   y = bottom + 45;
-  parts.push(`<rect x="90" y="${y}" width="${W - 180}" height="118" rx="30" fill="#F1EBFE"/>${line(phoneText(b.phone), y + 82, 66, 800, BRAND)}`);
+  parts.push(`<rect x="90" y="${y}" width="${W - 180}" height="118" rx="30" fill="#F1EBFE"/>${line(wrap(b.big, 66, 800, 980, 1)[0], y + 82, 66, 800, BRAND)}`);
   y += 118;
-  for (const t of wrap(b.address, 30, 400, 1040, 2)) parts.push(line(t, (y += 46), 30, 400, GREY));
-  if (b.rera_number) parts.push(line(wrap(`RERA ${b.rera_number}`, 28, 600, 1040, 1)[0], (y += 46), 28, 600, GREY));
+  for (const t of wrap(address, 30, 400, 1040, 2)) parts.push(line(t, (y += 46), 30, 400, GREY));
+  if (b.small) parts.push(line(wrap(b.small, 28, 600, 1040, 1)[0], (y += 46), 28, 600, GREY));
   // 4. Us
   parts.push(`<rect y="${H - 122}" width="${W}" height="122" fill="#F7F7FB"/><image href="${await pngUri(fs.readFileSync(asset("logo.svg")), 640, 208, { density: 150 })}" x="90" y="${H - 95}" width="210" height="68"/>`);
-  const url = wrap(pageLink(b).replace(/^https?:\/\//, ""), 28, 600, 780, 1)[0];
-  parts.push(line(url, H - 51, 28, 600, INK, W - 90 - widthOf(url, 28, 600) / 2));
+  const link = wrap(pageLink(b).replace(/^https?:\/\//, ""), 28, 600, 780, 1)[0];
+  parts.push(line(link, H - 51, 28, 600, INK, W - 90 - widthOf(link, 28, 600) / 2));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W * scale}" height="${H * scale}" viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
   return sharp(Buffer.from(svg), { limitInputPixels: 40_000_000 }).flatten({ background: "#fff" }).png({ compressionLevel: 9, palette: false }).toBuffer();
 }
@@ -124,13 +132,13 @@ async function drawCode(b) {
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
-const cache = new Map(); // drawing takes about a second; a saved page draws anew
+const cache = new Map(); // by content, so a changed page draws anew
 export async function qrCard(b, kind) {
-  const key = `${b.id}|${b.updated_at}|${b.slug}|${kind}`;
+  const key = `${kind}|${JSON.stringify(b)}`;
   if (cache.has(key)) return cache.get(key);
   let file = kind === "code" ? await drawCode(b) : await draw(b, kind === "pdf" ? 2 : 1);
   if (kind === "pdf") {
-    const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `${b.name} QR card` } });
+    const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `${b.title} QR card` } });
     const chunks = [];
     const done = new Promise((ok, no) => { doc.on("data", (c) => chunks.push(c)); doc.on("end", ok); doc.on("error", no); });
     doc.image(file, 0, 0, { width: doc.page.width, height: doc.page.height });
