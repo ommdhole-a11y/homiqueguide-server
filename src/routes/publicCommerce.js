@@ -10,6 +10,7 @@ import { getConfig } from "../lib/config.js";
 import { hasEntitlement, mapPlan } from "../lib/plans.js";
 import { canBuy, handleEvent } from "../lib/commerce.js";
 import { builderProjects, mapBuilder, publicBuilder } from "../lib/builders.js";
+import { qrCard } from "../lib/qrCard.js";
 import { recommend } from "../lib/recommend.js";
 import { apply } from "../lib/partners.js";
 import { addActivity } from "../lib/leads.js";
@@ -123,6 +124,17 @@ router.get("/india/builders/:slug", (req, res) => {
   const b = publicBuilder(req.params.slug);
   if (!b) return res.status(404).json({ error: "Page not found." });
   res.json({ data: { ...mapBuilder(b), projects: mapProperties(builderProjects(b)) } });
+});
+
+const limitCard = rateLimit({ name: "builder-qr", limit: 60, windowMs: 60 * 60_000 });
+router.get("/india/builders/:slug/qr.:kind(png|pdf)", limitCard, async (req, res) => {
+  const b = publicBuilder(req.params.slug);
+  if (!b) return res.status(404).json({ error: "Page not found." });
+  const { kind } = req.params;
+  const file = await qrCard(b, kind);
+  res.set({ "Content-Type": kind === "pdf" ? "application/pdf" : "image/png", "Cache-Control": "public, max-age=300", "Cross-Origin-Resource-Policy": "cross-origin" });
+  if (req.query.download) res.attachment(`${b.slug}-qr-card.${kind}`);
+  res.send(file);
 });
 
 // ------------------------------------------------ payment webhooks

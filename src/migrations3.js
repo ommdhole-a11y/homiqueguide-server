@@ -190,7 +190,7 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
     up(db) {
       db.exec(`
         CREATE TABLE builders (
-          id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, match_names TEXT NOT NULL DEFAULT '[]',
+          id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, old_slugs TEXT NOT NULL DEFAULT '[]', name TEXT NOT NULL, match_names TEXT NOT NULL DEFAULT '[]',
           logo_url TEXT NOT NULL DEFAULT '', cover_url TEXT NOT NULL DEFAULT '', tagline TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '',
           phone TEXT NOT NULL DEFAULT '', whatsapp TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', hours TEXT NOT NULL DEFAULT '',
           since INTEGER, delivered TEXT NOT NULL DEFAULT '', rera_number TEXT NOT NULL DEFAULT '', highlights TEXT NOT NULL DEFAULT '[]',

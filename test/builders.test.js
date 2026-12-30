@@ -11,6 +11,8 @@ Object.assign(process.env, { DATA_DIR: dataDir, JWT_SECRET: "test-secret-that-is
 const { default: db } = await import("../src/db.js");
 const { createApp } = await import("../src/app.js");
 const { resetRateLimits } = await import("../src/lib/security.js");
+const sharp = (await import("sharp")).default;
+const jsQR = (await import("jsqr")).default;
 const jwt = (await import("jsonwebtoken")).default;
 
 let server, base;
@@ -68,6 +70,23 @@ test("our property page shows the builder and keeps the enquiry for them", async
   const seen = await call("POST", "/api/public/india/properties/p1/contact", { channel: "call", name: "Asha", phone: "9844444444", consent: true });
   assert.deepEqual(seen.body.data, { name: "Sahyog Homes", phone: "+919876543210", whatsapp: "+919876543210" });
   assert.equal(db.prepare("SELECT builder_id FROM leads WHERE phone = '+919844444444'").get().builder_id, id);
+});
+
+test("the QR card opens the page, and an old address keeps working", async () => {
+  const get = (u) => fetch(`${base}/api/public/india/builders/${u}`);
+  const png = await get("sahyog-homes/qr.png?download=1");
+  assert.equal(png.status, 200);
+  assert.match(png.headers.get("content-disposition"), /sahyog-homes-qr-card\.png/);
+  const { data, info } = await sharp(Buffer.from(await png.arrayBuffer())).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(jsQR(new Uint8ClampedArray(data), info.width, info.height)?.data, "https://homiqueguide.com/builders/sahyog-homes?utm_source=qr");
+  const pdf = await get("sahyog-homes/qr.pdf");
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+  assert.equal((await get("nobody/qr.png")).status, 404);
+  await call("PUT", `/api/admin/builders/${id}`, { ...PAGE, slug: "sahyog-new" }, "admin1");
+  assert.equal((await call("GET", "/api/public/india/builders/sahyog-homes")).body.data.slug, "sahyog-new");
+  assert.equal((await call("POST", "/api/admin/builders", PAGE, "admin1")).body.fields.slug, "Another builder page has this address.", "a printed address is never given away");
+  await call("PUT", `/api/admin/builders/${id}`, PAGE, "admin1");
+  assert.equal((await call("GET", "/api/public/india/builders/sahyog-homes")).body.data.slug, "sahyog-homes");
 });
 
 test("an enquiry is kept for this builder, never given to brokers or another member", async () => {

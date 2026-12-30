@@ -10,7 +10,9 @@ const parse = (s) => { try { return JSON.parse(s) || []; } catch { return []; } 
 const norm = (s) => cleanString(s, 120).toLowerCase();
 
 export const getBuilder = (id) => db.prepare("SELECT * FROM builders WHERE id = ?").get(String(id || ""));
-export const publicBuilder = (slug) => db.prepare("SELECT * FROM builders WHERE slug = ? AND active = 1").get(String(slug || "").slice(0, 60));
+// Addresses used before still open the page, because QR cards are printed.
+const bySlug = (slug) => db.prepare("SELECT * FROM builders WHERE slug = ?").get(slug) || db.prepare("SELECT * FROM builders WHERE EXISTS (SELECT 1 FROM json_each(old_slugs) WHERE value = ?)").get(slug);
+export const publicBuilder = (slug) => { const b = bySlug(String(slug || "").slice(0, 60)); return b?.active ? b : null; };
 
 // Every name the projects may carry: "Godrej Properties", "Godrej Properties Ltd".
 const namesOf = (b) => [...new Set([b.name, ...parse(b.match_names)].map(norm).filter(Boolean))];
@@ -46,7 +48,7 @@ export function readBuilder(b, old) {
   };
   if (row.name.length < 2) f.name = "Enter the builder's name.";
   if (!/^[a-z0-9][a-z0-9-]{1,49}$/.test(row.slug)) f.slug = "Use 2 to 50 small letters, numbers or dashes.";
-  else if (db.prepare("SELECT 1 FROM builders WHERE slug = ? AND id <> ?").get(row.slug, old?.id || "")) f.slug = "Another builder page has this address.";
+  else if (![undefined, old?.id].includes(bySlug(row.slug)?.id)) f.slug = "Another builder page has this address.";
   if (!isImage(row.logo_url)) f.logoUrl = "Upload the logo again.";
   if (!isImage(row.cover_url)) f.coverUrl = "Upload the photo again.";
   for (const k of ["phone", "whatsapp"]) if (text(k, 30) && !(row[k] = normalizePhone(b[k]) || "")) f[k] = "Enter a valid mobile or office number.";
@@ -57,6 +59,7 @@ export function readBuilder(b, old) {
     row.user_id = db.prepare("SELECT id FROM users WHERE email = ? AND deleted_at IS NULL").get(text("userEmail", 254).toLowerCase())?.id || null;
     if (!row.user_id) f.userEmail = "No member has this email.";
   }
+  if (old) row.old_slugs = JSON.stringify([...new Set([...parse(old.old_slugs), old.slug])].filter((s) => s !== row.slug));
   // A page in someone's name, with their logo, goes live only with their permission.
   row.agreed_at = b.agreed ? old?.agreed_at || new Date().toISOString() : null;
   if (row.active && !row.agreed_at) f.agreed = "Tick this once the builder has agreed. Until then keep the page hidden.";

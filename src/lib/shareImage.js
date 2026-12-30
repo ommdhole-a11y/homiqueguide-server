@@ -13,7 +13,7 @@ const H = 630;
 const cache = new Map(); // cover url -> jpeg, newest last
 const CACHE_MAX = 40;
 
-async function readImage(url) {
+export async function readImage(url) {
   const u = String(url || "");
   if (u.startsWith("/uploads/")) {
     const file = path.resolve(uploadsDir, u.slice(9));
