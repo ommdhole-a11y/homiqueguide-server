@@ -24,7 +24,7 @@ export const DEFAULTS = {
   subject: "Send us your {city} {things}, we will list them free",
   body: `Dear {company} team,
 
-I am writing from HomiqueGuide (https://homiqueguide.com), an Indian property website where people look for flats, houses, plots, commercial spaces and new projects to buy or rent.
+HomiqueGuide (https://homiqueguide.com) is an Indian property website where people look for flats, houses, plots, commercial spaces and new projects to buy or rent.
 
 We would like to add your {city} {things}. There is no listing fee and no brokerage.
 
