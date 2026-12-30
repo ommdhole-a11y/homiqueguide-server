@@ -18,8 +18,9 @@ export const publicBuilder = (slug) => { const b = bySlug(String(slug || "").sli
 const namesOf = (b) => [...new Set([b.name, ...parse(b.match_names)].map(norm).filter(Boolean))];
 export function builderProjects(b) {
   const names = namesOf(b);
-  return db.prepare(`SELECT * FROM properties WHERE region = 'India' AND purpose = 'project' AND status = 'Active' AND paused = 0 AND deleted_at IS NULL
-    AND LOWER(TRIM(builder_name)) IN (${names.map(() => "?").join(",")}) ORDER BY featured_until > datetime('now') DESC, updated_at DESC LIMIT 60`).all(...names);
+  // Plus everything the linked member listed: resale and rent too.
+  return db.prepare(`SELECT * FROM properties WHERE region = 'India' AND status = 'Active' AND paused = 0 AND deleted_at IS NULL
+    AND ((purpose = 'project' AND LOWER(TRIM(builder_name)) IN (${names.map(() => "?").join(",")})) OR owner_user_id = ?) ORDER BY featured_until > datetime('now') DESC, updated_at DESC LIMIT 60`).all(...names, b.user_id);
 }
 
 export function mapBuilder(b, { staff = false } = {}) {

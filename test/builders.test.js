@@ -84,10 +84,10 @@ test("the QR card opens the page, and an old address keeps working", async () =>
   const pdf = await get("sahyog-homes/qr.pdf");
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
   assert.equal((await get("nobody/qr.png")).status, 404);
-  // Every live property has a card too; a draft has none.
+  // The card of a listing opens everything its lister has, not that one home; a draft has none.
   const home = await fetch(`${base}/api/public/india/properties/p5/qr.png`);
   const px = await sharp(Buffer.from(await home.arrayBuffer())).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  assert.equal(jsQR(new Uint8ClampedArray(px.data), px.info.width, px.info.height)?.data, "https://homiqueguide.com/properties/p5?utm_source=qr");
+  assert.equal(jsQR(new Uint8ClampedArray(px.data), px.info.width, px.info.height)?.data, "https://homiqueguide.com/listed-by/p5?utm_source=qr");
   assert.equal((await fetch(`${base}/api/public/india/properties/p4/qr.png`)).status, 404);
   await call("PUT", `/api/admin/builders/${id}`, { ...PAGE, slug: "sahyog-new" }, "admin1");
   assert.equal((await call("GET", "/api/public/india/builders/sahyog-homes")).body.data.slug, "sahyog-new");
@@ -113,7 +113,21 @@ test("an enquiry is kept for this builder, never given to brokers or another mem
   await ask({ phone: "9833333333" });
   assert.equal(db.prepare("SELECT owner_user_id FROM leads WHERE phone = '+919833333333'").get().owner_user_id, "sahyog");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id = 'sahyog'").get().n, 1);
-  assert.equal(ownPage("other"), null);
+  assert.equal(ownPage("other").path, "/listed-by/p5");
   assert.deepEqual([ownPage("sahyog").type, ownPage("sahyog").slug, ownPage("sahyog").count], ["builders", "sahyog-homes", 3]);
   assert.equal((await call("GET", "/api/admin/builders", null, "admin1")).body.data.builders[0].enquiries, 4);
+});
+
+test("a scanned card shows everything the lister has live, even after that home is sold", async () => {
+  const see = async (id) => { const r = await call("GET", `/api/public/india/listed-by/${id}`); return r.status === 200 ? r.body.data : r.status; };
+  project("q1", "Any", { owner: "other" }); project("q2", "Any", { owner: "other" }); project("q3", "Any", { owner: "other", status: "Draft" });
+  assert.deepEqual((await see("q2")).listings.map((p) => p.id).sort(), ["p5", "q1", "q2"]);
+  assert.equal((await see("q2")).listings[0].id, "q2", "the scanned home comes first");
+  assert.equal((await see("p1")).path, "/builders/sahyog-homes");
+  assert.equal(await see("q3"), 404, "a draft was never public");
+  assert.equal(await see("nobody"), 404);
+  assert.ok(!(await see("p3")).listings.some((p) => ["p5", "q1"].includes(p.id)), "our own listings never mix with a member's");
+  db.prepare("UPDATE properties SET approved_at = datetime('now'), status = 'Sold' WHERE id = 'q1'").run();
+  assert.deepEqual((await see("q1")).listings.map((p) => p.id).sort(), ["p5", "q2"]);
+  assert.ok(!/phone":"[+0-9]|email":"[^"]/.test(JSON.stringify(await see("q2"))), "no private contact details");
 });

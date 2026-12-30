@@ -11,7 +11,7 @@ import { hasEntitlement, mapPlan } from "../lib/plans.js";
 import { canBuy, handleEvent } from "../lib/commerce.js";
 import { builderProjects, mapBuilder, publicBuilder } from "../lib/builders.js";
 import { qrCard } from "../lib/qrCard.js";
-import { dealerBySlug, dealerListings, qrSubject } from "../lib/qrSubjects.js";
+import { dealerBySlug, dealerListings, listedBy, qrSubject } from "../lib/qrSubjects.js";
 import { recommend } from "../lib/recommend.js";
 import { apply } from "../lib/partners.js";
 import { addActivity } from "../lib/leads.js";
@@ -120,6 +120,13 @@ router.get("/india/builders/:slug", (req, res) => {
   const b = publicBuilder(req.params.slug);
   if (!b) return res.status(404).json({ error: "Page not found." });
   res.json({ data: { ...mapBuilder(b), projects: mapProperties(builderProjects(b)) } });
+});
+
+// Everything one owner, broker, company or builder has live.
+router.get("/india/listed-by/:id", (req, res) => {
+  const who = listedBy(req.params.id);
+  if (!who) return res.status(404).json({ error: "Page not found." });
+  res.json({ data: who.path ? who : { ...who, listings: mapProperties(who.listings) } });
 });
 
 // ------------------------------------------------ QR cards

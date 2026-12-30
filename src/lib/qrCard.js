@@ -79,15 +79,19 @@ const pngUri = async (input, w, h, opts) => `data:image/png;base64,${(await shar
 async function draw(b, scale) {
   const parts = [`<rect width="${W}" height="${H}" fill="#fff"/><rect width="${W}" height="18" fill="${BRAND}"/>`];
   // 1. Who it is
-  const url = b.photo || b.image;
-  const input = url ? await readImage(url).catch(() => null) : null;
+  const input = b.image ? await readImage(b.image).catch(() => null) : null;
+  const photos = (await Promise.all((b.photos || []).map((u) => readImage(u).catch(() => null)))).filter(Boolean);
   let y = 78;
-  if (input && b.photo) {
-    // Whole photo over a blurred copy of itself, as on the website.
-    const back = await sharp(input).resize(W, 470, { fit: "cover" }).blur(24).modulate({ brightness: 0.7 }).toBuffer();
-    const front = await sharp(input).resize(W, 470, { fit: "inside" }).toBuffer();
-    const jpg = await sharp(back).composite([{ input: front }]).jpeg({ quality: 88 }).toBuffer();
-    parts.push(`<image href="data:image/jpeg;base64,${jpg.toString("base64")}" y="18" width="${W}" height="470"/>`);
+  if (photos.length) {
+    // Up to three photos side by side, each whole over a blurred copy of itself.
+    const gap = 8;
+    const w = Math.floor((W - gap * (photos.length - 1)) / photos.length);
+    const cells = await Promise.all(photos.map(async (photo) => {
+      const back = await sharp(photo).resize(w, 470, { fit: "cover" }).blur(24).modulate({ brightness: 0.7 }).toBuffer();
+      const front = await sharp(photo).resize(w, 470, { fit: "inside" }).toBuffer();
+      return sharp(back).composite([{ input: front }]).jpeg({ quality: 88 }).toBuffer();
+    }));
+    cells.forEach((jpg, i) => parts.push(`<image href="data:image/jpeg;base64,${jpg.toString("base64")}" x="${i * (w + gap)}" y="18" width="${w}" height="470"/>`));
     y = 310;
   } else if (input) {
     parts.push(`<image href="${await pngUri(input, 1040, 380)}" x="${W / 2 - 260}" y="${y}" width="520" height="190"/>`);
@@ -119,7 +123,7 @@ async function draw(b, scale) {
   if (b.small) parts.push(line(wrap(b.small, 28, 600, 1040, 1)[0], (y += 46), 28, 600, GREY));
   // 4. Us
   parts.push(`<rect y="${H - 122}" width="${W}" height="122" fill="#F7F7FB"/><image href="${await pngUri(fs.readFileSync(asset("logo.svg")), 640, 208, { density: 150 })}" x="90" y="${H - 95}" width="210" height="68"/>`);
-  const link = wrap(pageLink(b).replace(/^https?:\/\//, ""), 28, 600, 780, 1)[0];
+  const link = wrap(b.print || pageLink(b).replace(/^https?:\/\//, ""), 28, 600, 780, 1)[0];
   parts.push(line(link, H - 51, 28, 600, INK, W - 90 - widthOf(link, 28, 600) / 2));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W * scale}" height="${H * scale}" viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
   return sharp(Buffer.from(svg), { limitInputPixels: 40_000_000 }).flatten({ background: "#fff" }).png({ compressionLevel: 9, palette: false }).toBuffer();
