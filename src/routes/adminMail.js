@@ -1,16 +1,14 @@
 // Admin: company mail, who may read which address, the list of mails the site
-// sent, and storage figures. Mounted at /api/admin. People with the role
-// "mail_staff" reach only the addresses given to them here.
+// sent, and storage figures. Mounted at /api/admin.
+// Employees reach only the addresses given to them (adminStaff.js).
 import { Router } from "express";
-import { nanoid } from "nanoid";
 import db from "../db.js";
-import { mailBoxesOf, requireAuth, requirePanel, setupLink } from "../middleware/auth.js";
+import { mailBoxesOf, requireAuth, requirePanel } from "../middleware/auth.js";
 import { audit, rateLimit } from "../lib/security.js";
 import { cleanString, normalizeEmail } from "../lib/validate.js";
 import { BOXES, BOX_KEYS, addressOf, mailboxReady, readAttachment, sendFrom, syncMail, syncState, unreadIn } from "../lib/mailbox.js";
 import { emailAddressProblem } from "../lib/emailAddress.js";
 import { storageUsage } from "../lib/storageUsage.js";
-import { emailIsDevMode, sendStaffInvite } from "../services/email.js";
 
 const router = Router();
 const bad = (res, error, status = 400, fields) => res.status(status).json({ error, ...(fields ? { fields } : {}) });
@@ -122,60 +120,6 @@ router.post("/mail/send", mail, rateLimit({ name: "mail-send", limit: 60, window
 router.get("/mail/log", requireAuth, (req, res) => {
   const q = `%${cleanString(req.query.q, 80).replace(/[\\%_]/g, "\\$&")}%`;
   res.json({ data: { items: db.prepare("SELECT * FROM mail_log WHERE to_email LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 200").all(q, q), week: db.prepare("SELECT status, COUNT(*) n FROM mail_log WHERE created_at >= datetime('now','-7 days') GROUP BY status").all() } });
-});
-
-// ------------------------------------------------ people who may read mail
-
-const person = (u) => ({ id: u.id, name: u.name, email: u.email, active: u.status === "active", ready: Boolean(u.password_hash), lastLogin: u.last_login_at, ...mailBoxesOf(u) });
-const getPerson = (id) => db.prepare("SELECT * FROM users WHERE id = ? AND role = 'mail_staff' AND deleted_at IS NULL").get(id);
-function setBoxes(id, b) {
-  const read = BOX_KEYS.filter((k) => [].concat(b.read || []).includes(k));
-  db.prepare("DELETE FROM mail_access WHERE user_id = ?").run(id);
-  for (const k of read) db.prepare("INSERT INTO mail_access (user_id, box, can_reply) VALUES (?, ?, ?)").run(id, k, [].concat(b.reply || []).includes(k) ? 1 : 0);
-}
-async function invite(u) {
-  const link = setupLink(u);
-  const sent = await sendStaffInvite(u.email, u.name, link).catch((e) => { console.error("Invite failed:", e.message); return false; });
-  return { sent, ...(emailIsDevMode() ? { devLink: link } : {}) };
-}
-
-router.get("/mail/staff", requireAuth, (_req, res) => res.json({ data: { boxes: BOXES.map((b) => ({ ...b, address: addressOf(b.key) })), people: db.prepare("SELECT * FROM users WHERE role = 'mail_staff' AND deleted_at IS NULL ORDER BY name COLLATE NOCASE").all().map(person) } }));
-router.post("/mail/staff", requireAuth, async (req, res) => {
-  const b = req.body || {};
-  const name = cleanString(b.name, 80);
-  const email = normalizeEmail(b.email);
-  const fields = {};
-  if (name.length < 2) fields.name = "Enter the name.";
-  if (!email || emailAddressProblem(email)) fields.email = "Enter a valid email address.";
-  if (!BOX_KEYS.some((k) => [].concat(b.read || []).includes(k))) fields.read = "Choose at least one address.";
-  if (Object.keys(fields).length) return bad(res, "Please fix the marked fields.", 400, fields);
-  if (db.prepare("SELECT 1 FROM users WHERE email = ? COLLATE NOCASE").get(email)) return bad(res, "This email already has a HomiqueGuide account. Use another email for mail access.", 409, { email: "Already in use." });
-  const id = nanoid();
-  db.transaction(() => {
-    db.prepare("INSERT INTO users (id, name, email, password_hash, role, status) VALUES (?, ?, ?, '', 'mail_staff', 'active')").run(id, name, email);
-    setBoxes(id, b);
-  })();
-  audit(req, "mail_staff.added", { entity: "user", entityId: id, meta: { read: b.read, reply: b.reply } });
-  const u = getPerson(id);
-  res.status(201).json({ data: { ...person(u), invite: await invite(u) } });
-});
-router.put("/mail/staff/:id", requireAuth, (req, res) => {
-  const u = getPerson(req.params.id);
-  if (!u) return bad(res, "Person not found.", 404);
-  const b = req.body || {};
-  db.transaction(() => {
-    if (typeof b.active === "boolean") db.prepare("UPDATE users SET status = ?, updated_at = datetime('now') WHERE id = ?").run(b.active ? "active" : "suspended", u.id);
-    if (b.read) setBoxes(u.id, b);
-  })();
-  audit(req, "mail_staff.changed", { entity: "user", entityId: u.id, meta: { active: b.active, read: b.read, reply: b.reply } });
-  res.json({ data: person(getPerson(u.id)) });
-});
-router.post("/mail/staff/:id/invite", requireAuth, async (req, res) => {
-  const u = getPerson(req.params.id);
-  if (!u || u.status !== "active") return bad(res, "Turn this person's access on first.", 409);
-  audit(req, "mail_staff.invited", { entity: "user", entityId: u.id });
-  const r = await invite(u);
-  return r.sent ? res.json({ data: r }) : bad(res, "The email could not be sent.", 502);
 });
 
 // ------------------------------------------------ storage

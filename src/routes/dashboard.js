@@ -52,7 +52,8 @@ router.get("/stats", requireAuth, (req, res) => {
       seoPages: count("seo_pages"),
       activeProperties,
       newLeads,
-      recentLeads,
+      // Names and numbers of people: only with access to Leads.
+      recentLeads: req.user.access && !req.user.access.leads ? [] : recentLeads,
       regionBreakdown,
     },
   });

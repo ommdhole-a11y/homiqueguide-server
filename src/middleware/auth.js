@@ -3,6 +3,8 @@ import jwt from "jsonwebtoken";
 import { mapUser } from "../mappers.js";
 import db from "../db.js";
 import { BOX_KEYS as ALL_BOXES } from "../lib/mailbox.js";
+import { accessOf, refusal, sectionOf } from "../lib/staff.js";
+import { audit } from "../lib/security.js";
 
 // Roles allowed into the admin panel and its API. Public accounts (role
 // "member") must never pass this check, whatever token they hold.
@@ -12,11 +14,14 @@ export const STAFF_ROLES = ["admin", "super_admin"];
 // changing the password logs out every other device.
 export const passwordMark = (user) => crypto.createHash("sha256").update(String(user.password_hash || "")).digest("hex").slice(0, 16);
 
-// People who only answer company mail. They pass requirePanel (login, own
-// password, mail) and are refused everywhere else.
-export const PANEL_ROLES = [...STAFF_ROLES, "mail_staff"];
+// Employees. requirePanel (login, own password, mail) lets them in; requireAuth
+// lets them in only to the sections ticked for them (lib/staff.js).
+export const PANEL_ROLES = [...STAFF_ROLES, "staff"];
 
-const allow = (roles) => (req, res, next) => {
+// The user as the panel gets it: an employee with their access.
+export const panelUser = (row) => (row.role === "staff" ? { ...mapUser(row), access: accessOf(row.id), mail: mailBoxesOf(row).read.length > 0 } : mapUser(row));
+
+const allow = (bySection) => (req, res, next) => {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;
 
@@ -37,15 +42,24 @@ const allow = (roles) => (req, res, next) => {
   } catch {
     return res.status(401).json({ error: "Invalid or expired token." });
   }
-  if (!roles.includes(user.role)) return res.status(403).json({ error: "Your account can open only Mails." });
-  req.user = mapUser(user);
+  req.user = panelUser(user);
+  if (user.role === "staff") {
+    const no = bySection && refusal(req.user.access, req);
+    if (no) return res.status(403).json({ error: no });
+    // What an employee changed, for the Employees page. Once per request: a request can pass two routers.
+    if (!["GET", "HEAD"].includes(req.method) && !req.staffLogged) {
+      req.staffLogged = true;
+      const path = req.baseUrl + req.path;
+      res.on("finish", () => { if (res.statusCode < 400 && !path.startsWith("/api/auth")) audit(req, "employee.change", { meta: { section: sectionOf(path), did: req.method === "DELETE" ? "deleted" : req.method === "POST" ? "added or acted" : "changed", path: path.slice(0, 160) } }); });
+    }
+  }
   next();
 };
 
 // Every admin route uses requireAuth. Kept under the old name so existing
 // routes stay protected without edits.
-export const requireAuth = allow(STAFF_ROLES);
-export const requirePanel = allow(PANEL_ROLES);
+export const requireAuth = allow(true);
+export const requirePanel = allow(false);
 
 // Which company addresses this person may read and answer.
 export function mailBoxesOf(user) {
@@ -63,7 +77,7 @@ export const setupLink = (user) => `${adminUrl()}/set-password#${jwt.sign({ sub:
 export function setupUser(token) {
   try {
     const p = jwt.verify(String(token || ""), setupKey());
-    const u = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'mail_staff' AND status = 'active' AND deleted_at IS NULL").get(p.sub);
+    const u = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'staff' AND status = 'active' AND deleted_at IS NULL").get(p.sub);
     return u && p.pm === passwordMark(u) ? u : null;
   } catch {
     return null;

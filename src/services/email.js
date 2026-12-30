@@ -86,12 +86,12 @@ export function sendPaymentToCheck(o) {
   return sendEmail({ to: process.env.SALES_EMAIL || "sales@homiqueguide.com", subject: `Check a UPI payment: ₹${o.amount.toLocaleString("en-IN")}, ${o.number}`, text, html: layout("A UPI payment to check", text.split("\n").map((l) => `<p style="margin:6px 0">${escape(l)}</p>`).join("")) });
 }
 
-export function sendStaffInvite(to, name, link) {
-  const text = `Hi ${name},\n\nYou can now read HomiqueGuide mail in the admin panel. Choose your password here (the link works once, for 2 days):\n${link}\n\nIf you did not expect this, ignore this email.`;
-  const html = layout("Your HomiqueGuide mail access", `<p>Hi ${escape(name)},</p><p>You can now read HomiqueGuide mail in the admin panel. The link works once, for 2 days.</p>
+export function sendStaffInvite(to, name, code, link) {
+  const text = `Hi ${name},\n\nYour login for the HomiqueGuide admin panel is ready.\nEmployee ID: ${code}\nEmail: ${to}\n\nChoose your password here (the link works once, for 2 days):\n${link}\n\nIf you did not expect this, ignore this email.`;
+  const html = layout("Your HomiqueGuide employee login", `<p>Hi ${escape(name)},</p><p>Your login for the HomiqueGuide admin panel is ready.</p><p>Employee ID: <b>${escape(code)}</b><br>Email: <b>${escape(to)}</b></p><p>Choose your password. The link works once, for 2 days.</p>
      <p style="margin:24px 0"><a href="${escape(link)}" style="background:#6633EC;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700">Choose my password</a></p>
      <p style="font-size:13px;color:#74748A">If you did not expect this, ignore this email.</p>`);
-  return sendEmail({ to, subject: "Your HomiqueGuide mail access", text, html });
+  return sendEmail({ to, subject: "Your HomiqueGuide employee login", text, html });
 }
 
 export function sendPasswordResetEmail(to, name, link) {

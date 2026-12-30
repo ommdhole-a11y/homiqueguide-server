@@ -246,4 +246,17 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
       });
     },
   },
+  {
+    // Employees with their own ID and only the admin sections given to them.
+    // People who had mail access become employees with that mail.
+    id: "025_employees",
+    up(db) {
+      db.exec(`
+        CREATE TABLE staff_profiles (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, number INTEGER NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '');
+        CREATE TABLE staff_access (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, section TEXT NOT NULL, level TEXT NOT NULL CHECK (level IN ('view','edit','full')), PRIMARY KEY (user_id, section));
+      `);
+      db.prepare("SELECT id FROM users WHERE role = 'mail_staff' ORDER BY created_at").all().forEach((u, i) => db.prepare("INSERT INTO staff_profiles (user_id, number, code, title) VALUES (?, ?, ?, 'Mail')").run(u.id, 101 + i, `HQ${101 + i}`));
+      db.prepare("UPDATE users SET role = 'staff' WHERE role = 'mail_staff'").run();
+    },
+  },
 ];
