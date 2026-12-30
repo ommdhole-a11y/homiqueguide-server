@@ -183,7 +183,7 @@ test("nothing can be sold until the business settings are complete", async () =>
   const c = await signup("agent");
   const list = (await client().call("GET", "/api/public/india/plans")).body;
   assert.deepEqual(list.data.filter((p) => p.audience === "agent").map((p) => [p.price, p.durationDays, p.leads]), [[3999, 30, "20–25"], [9999, 30, "40+"], [24999, 60, "90+"], [49999, 60, "180–200"]]);
-  assert.ok(!list.data.some((p) => p.canBuy || ["owner_featured", "owner_premium", "owner_boost", "seller_boost"].includes(p.code)), "drafts are not public");
+  assert.ok(!list.data.some((p) => p.canBuy || ["owner_featured", "owner_premium", "owner_boost", "owner_complete", "seller_boost"].includes(p.code)), "drafts are not public");
   assert.deepEqual(list.data.filter((p) => p.audience === "developer").map((p) => [p.price, p.durationDays, p.leads]), [[14999, 60, ""], [29999, 90, ""], [59999, 180, ""]]);
   assert.equal((await buy(c, "agent_growth")).status, 409);
   // The written rules exist from the start: no GST, no refund, late leads still come.
@@ -265,7 +265,8 @@ test("UPI: one reference once, staff approve or reject", async () => {
   const a = await signup("agent"), b = await signup("agent");
   const one = async (c) => (await buy(c, "agent_growth", { provider: "upi" })).body.data;
   const oa = await one(a), ob = await one(b);
-  assert.match(oa.client.link, /am=9999\.00/);
+  assert.match(oa.client.link, /^upi:\/\/pay\?pa=[^&%]+@[^&]+&pn=HomiqueGuide&am=9999\.00&/);
+  assert.match(oa.client.qr, /^data:image\/svg/);
   assert.equal((await a.call("POST", `/api/app/orders/${oa.order.id}/utr`, { utr: "12" })).status, 400);
   assert.equal((await a.call("POST", `/api/app/orders/${oa.order.id}/utr`, { utr: "412345678901" })).status, 200);
   assert.equal((await b.call("POST", `/api/app/orders/${ob.order.id}/utr`, { utr: "412345678901" })).status, 409);
@@ -403,7 +404,7 @@ test("suggestion after a listing: fits, never repeats after no, never for others
   const p = (await c.call("POST", "/api/app/properties", listing)).body.data;
   const ask = (x, b = {}) => x.call("POST", `/api/app/properties/${p.id}/recommend`, b);
   assert.equal((await ask(c)).body.data.plan.code, "owner_featured");
-  assert.equal((await ask(c, { urgency: "urgent" })).body.data.plan.code, "owner_boost");
+  assert.equal((await ask(c, { urgency: "urgent" })).body.data.plan.code, "owner_premium");
   assert.equal((await ask(other)).status, 404);
   await c.call("POST", `/api/app/properties/${p.id}/recommend/result`, { result: "dismissed" });
   assert.equal((await ask(c)).body.data, null);
@@ -423,7 +424,7 @@ test("listing goes live: one notification and one WhatsApp message, only with co
   db.prepare("INSERT OR REPLACE INTO wa_optin (phone, user_id, name, source, opted_at) VALUES (?, ?, 'A', 'signup', 'x')").run(phone, yes.account.id);
   const p = await liveListing(yes);
   assert.equal(offers(yes).length, 1);
-  assert.match(offers(yes)[0].body, /Featured Property, ₹499 for 7 days/);
+  assert.match(offers(yes)[0].body, /Featured 15 Days, ₹5,999 for 15 days/);
   assert.equal(offers(yes)[0].link, `/properties?promote=${p.id}`);
   assert.deepEqual(wa(yes).map((m) => ({ ...m })), [{ template: "hg_listing_live", url: p.id }]);
   await admin("POST", `/api/admin/properties/${p.id}/moderate`, { action: "approve" });

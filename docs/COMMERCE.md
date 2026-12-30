@@ -32,8 +32,10 @@ Nothing can be bought until every point is done. Admin > Packages and payments >
 4. **WhatsApp alerts**: the broker packages promise them, but no code sends them. Tick the box only when the team
    sends them. After giving leads, the admin panel shows a link that opens WhatsApp with the message ready.
 5. **A way to pay** (below).
-6. **Owner packages** (Featured ₹499, Premium ₹999, Boost ₹1,499) are proposals and hidden. Tick
-   "Show on the website" on each after the business approves it.
+6. **Owner packages** are for one property at ₹300 to ₹400 a day: 15 days ₹5,999, 1 month ₹10,999, 3 months ₹29,999,
+   6 months ₹53,999. They are hidden until "Show on the website" is ticked on each. Posts, campaigns, videos and
+   reports are done by the team.
+   A UPI payment sends a mail to SALES_EMAIL (sales@). Compare the UTR with the bank before approving.
 7. Tick **Sales are open**.
 
 ## Payment set-up

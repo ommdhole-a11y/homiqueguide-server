@@ -79,6 +79,13 @@ export async function sendEmail({ to, subject, text, html, attachments, logAs = 
   return true;
 }
 
+// A UPI payment waits until staff compare it with the bank.
+export function sendPaymentToCheck(o) {
+  const link = `${(process.env.ADMIN_URL || "https://admin.homiqueguide.com").replace(/\/$/, "")}/packages`;
+  const text = `Order ${o.number}\nPackage: ${o.plan}\nAmount: ₹${o.amount.toLocaleString("en-IN")}\nUTR: ${o.utr}\n\nFind this amount and UTR in the bank or UPI app, then approve or reject the order: ${link}\nDo not approve from this mail alone.`;
+  return sendEmail({ to: process.env.SALES_EMAIL || "sales@homiqueguide.com", subject: `Check a UPI payment: ₹${o.amount.toLocaleString("en-IN")}, ${o.number}`, text, html: layout("A UPI payment to check", text.split("\n").map((l) => `<p style="margin:6px 0">${escape(l)}</p>`).join("")) });
+}
+
 export function sendStaffInvite(to, name, link) {
   const text = `Hi ${name},\n\nYou can now read HomiqueGuide mail in the admin panel. Choose your password here (the link works once, for 2 days):\n${link}\n\nIf you did not expect this, ignore this email.`;
   const html = layout("Your HomiqueGuide mail access", `<p>Hi ${escape(name)},</p><p>You can now read HomiqueGuide mail in the admin panel. The link works once, for 2 days.</p>

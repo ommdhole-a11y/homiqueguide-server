@@ -25,9 +25,9 @@ export const DEFAULTS = {
   lead_rules: { definition: "", delivery: "", unused: "", reportDays: 3, duplicateDays: 30 },
   // Which package to suggest: the first row that fits wins (lib/recommend.js).
   recommend: [
-    { audience: "owner", urgency: "urgent", plan: "owner_boost", reason: "You want to close soon." },
-    { audience: "owner", category: "commercial", minPrice: 20000000, plan: "owner_premium", reason: "High-value commercial property needs longer visibility." },
-    { audience: "owner", urgency: "more", plan: "owner_premium", reason: "You asked for more visibility." },
+    { audience: "owner", urgency: "urgent", plan: "owner_premium", reason: "You want to close soon: a month with a campaign." },
+    { audience: "owner", category: "commercial", minPrice: 20000000, plan: "owner_complete", reason: "High-value commercial property needs longer visibility." },
+    { audience: "owner", urgency: "more", plan: "owner_boost", reason: "Three months of extra visibility." },
     { audience: "owner", plan: "owner_featured", reason: "A simple start with a featured place." },
     { audience: "agent", need: "elite", plan: "agent_elite", reason: "Made for a large brokerage." },
     { audience: "agent", need: "high", plan: "agent_premium", reason: "You need a high number of leads." },

@@ -1,6 +1,6 @@
 // Starting packages. Broker packages are the confirmed ones and are shown.
-// Owner prices are proposals and partner tiers are undecided, so both stay
-// hidden until staff switch them on in the admin panel.
+// Owner prices are for one property, about 300 to 400 rupees a day (the owner's
+// decision, 30 Dec 2026). They stay hidden until staff switch them on.
 const BROKER = ["CRM access", "WhatsApp lead alerts", "Lead management system", "Follow-up tracker", "Unlimited property uploading", "Project performance dashboard", "Personalised landing page", "Team development support", "Marketing material (post)"];
 const VIDEO = "Marketing material (video)";
 const agent = { ai_lead_score: true, crm_export: true, landing_page: true };
@@ -8,9 +8,10 @@ const FREE = ["Standard property listing", "Property photos, description and det
 
 export const PACKAGES = [
   { code: "owner_free", audience: "owner", name: "Free Listing", description: "Everything you need to list one property.", price: 0, days: 365, features: FREE, active: true },
-  { code: "owner_featured", audience: "owner", name: "Featured Property", description: "A featured place for one week.", price: 499, days: 7, features: ["Everything in Free Listing", "Featured property badge", "Improved promotional placement", "Enhanced listing presentation", "Enquiry tracking"], entitlements: { promotions: ["featured", "badge"] } },
-  { code: "owner_premium", audience: "owner", name: "Premium Promotion", description: "A full month of extra visibility.", price: 999, days: 30, popular: true, features: ["Everything in Featured Property", "Additional promotional visibility", "Enhanced enquiry management", "Performance reporting", "Promotional support"], entitlements: { promotions: ["featured", "badge", "priority"] } },
-  { code: "owner_boost", audience: "owner", name: "Fast Sale / Rent Boost", description: "For owners who want to close soon.", price: 1499, days: 30, features: ["Everything in Premium Promotion", "Additional promotional campaign", "Priority campaign review", "Dedicated promotion support", "Campaign performance tracking"], entitlements: { promotions: ["featured", "badge", "priority", "campaign"] } },
+  { code: "owner_featured", audience: "owner", name: "Featured 15 Days", description: "A quick start for one property.", price: 5999, days: 15, features: ["Everything in Free Listing", "Featured label on your property", "Shown before normal listings in search", "Photos and description checked by our team", "Views and enquiries in your dashboard", "2 social media posts"], entitlements: { promotions: ["featured", "badge", "social"] } },
+  { code: "owner_premium", audience: "owner", name: "Premium 1 Month", description: "A full month of steady promotion.", price: 10999, days: 30, popular: true, features: ["Everything in Featured 15 Days", "4 social media posts", "1 promotional campaign", "Monthly report from our team", "Priority support"], entitlements: { promotions: ["featured", "badge", "priority", "campaign", "social"] } },
+  { code: "owner_boost", audience: "owner", name: "Power 3 Months", description: "For a property that needs more time and reach.", price: 29999, days: 90, features: ["Everything in Premium 1 Month", "10 social media posts", "2 promotional campaigns", "1 property video", "One contact person from our team"], entitlements: { promotions: ["featured", "badge", "priority", "campaign", "social"] } },
+  { code: "owner_complete", audience: "owner", name: "Complete 6 Months", description: "The lowest price per day, for high-value property.", price: 53999, days: 180, features: ["Everything in Power 3 Months", "20 social media posts", "4 promotional campaigns", "2 property videos", "Monthly review call"], entitlements: { promotions: ["featured", "badge", "priority", "campaign", "social"] } },
 
   { code: "agent_starter_plan", audience: "agent", name: "Starter", description: "For a broker who is just getting started.", price: 3999, days: 30, leadMin: 20, leadMax: 25, features: BROKER, entitlements: agent, active: true },
   { code: "agent_growth", audience: "agent", name: "Growth", description: "For a steady flow of enquiries.", price: 9999, days: 30, leadMin: 40, popular: true, features: BROKER, entitlements: agent, active: true },

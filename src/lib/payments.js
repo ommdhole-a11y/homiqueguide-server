@@ -9,6 +9,7 @@
 //   refund(payment, paise)       -> { id, done }
 // payment = { id, amount, currency, method, status: captured | failed | pending }
 import crypto from "crypto";
+import QRCode from "qrcode";
 import { isProduction, safeEqual } from "./security.js";
 
 const env = (k) => (process.env[k] || "").trim();
@@ -66,13 +67,25 @@ const razorpay = {
   },
 };
 
+// The amount and order number are inside the QR, so nothing is typed by hand.
+function qrSvg(text) {
+  const { size, data } = QRCode.create(text, { errorCorrectionLevel: "M" }).modules;
+  let d = "";
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (data[y * size + x]) d += `M${x + 2} ${y + 2}h1v1h-1z`;
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size + 4} ${size + 4}" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${size + 4}v${size + 4}H0z"/><path d="${d}"/></svg>`)}`;
+}
+
 // The buyer pays from their UPI app and types the reference; staff compare it
 // with the bank before anything starts.
 const upi = {
   label: "UPI transfer, checked by our team",
   ready: () => Boolean(env("UPI_ID")),
   start: async (order) => ({ providerOrderId: null, client: upi.client(order) }),
-  client: (order) => ({ upiId: env("UPI_ID"), upiName: env("UPI_NAME") || "HomiqueGuide", link: `upi://pay?${new URLSearchParams({ pa: env("UPI_ID"), pn: env("UPI_NAME") || "HomiqueGuide", am: (order.total_paise / 100).toFixed(2), cu: "INR", tn: order.number })}` }),
+  client(order) {
+    const id = env("UPI_ID"), name = env("UPI_NAME") || "HomiqueGuide";
+    const link = `upi://pay?pa=${encodeURIComponent(id).replace("%40", "@")}&pn=${encodeURIComponent(name)}&am=${(order.total_paise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(order.number)}`;
+    return { upiId: id, upiName: name, link, qr: qrSvg(link) };
+  },
 };
 
 // Development only: buttons instead of a bank. Cannot be switched on in production.

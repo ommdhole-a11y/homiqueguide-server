@@ -11,6 +11,7 @@ import { PROVIDERS, PaymentError, readyProviders } from "../../lib/payments.js";
 import { recommendFor } from "../../lib/recommend.js";
 import { invoicePdf } from "../../lib/invoicePdf.js";
 import { getConfig } from "../../lib/config.js";
+import { emailConfigured, sendPaymentToCheck } from "../../services/email.js";
 import { openedPackage } from "../../lib/waCampaign.js";
 import { placeSlug } from "../../lib/geo.js";
 import { fail, notFound, str } from "./helpers.js";
@@ -140,6 +141,8 @@ router.post("/orders/:id/confirm", loadOrder, safe(async (req, res) => {
 router.post("/orders/:id/utr", loadOrder, safe(async (req, res) => {
   submitUtr(req.order, req.body?.utr);
   audit(req, "order.utr_sent", { entity: "order", entityId: req.order.id });
+  const sent = mapOrder(getOrder(req.order.id));
+  if (emailConfigured()) sendPaymentToCheck({ number: sent.number, plan: sent.plan.name, amount: sent.total, utr: String(req.body.utr).trim().toUpperCase() }).catch((e) => console.error("Payment alert failed:", e.message));
   res.json({ data: mapOrder(getOrder(req.order.id)) });
 }));
 router.get("/orders/:id/invoice.pdf", loadOrder, (req, res) => {
