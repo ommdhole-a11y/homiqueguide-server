@@ -168,7 +168,8 @@ export async function runOutreach(now = Date.now(), exists = isProduction() ? ad
     // Many returned mails harm the address that also sends login codes.
     const last = db.prepare("SELECT status FROM outreach_contacts WHERE sent_at IS NOT NULL ORDER BY sent_at DESC LIMIT 40").all();
     const back = last.filter((x) => x.status === "bounced").length;
-    if (back >= 6 && s.bouncesSeen !== back) {
+    if (back < 6 && s.bouncesSeen) saveSettings({ bouncesSeen: 0 });
+    if (back >= 6 && back > (s.bouncesSeen || 0)) { // more than when it was last switched on again
       saveSettings({ on: false, bouncesSeen: back, problem: `Stopped by itself: ${back} of the last ${last.length} mails came back. Check the list, then switch it on again.` });
       return null;
     }

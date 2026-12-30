@@ -117,6 +117,11 @@ test("many returned mails switch it off once, and it can go on", async () => {
   assert.equal(o.settings().on, false);
   await admin("PUT", "/settings", { on: true });
   assert.ok((await o.runOutreach(NOON)).ok);
+  o.addContacts([co(51), co(52)]);
+  o.saveSettings({ bouncesSeen: 7 });
+  assert.ok((await o.runOutreach(NOON + 30 * MIN)).ok, "fewer than before is no reason to stop");
+  o.saveSettings({ bouncesSeen: 5 });
+  assert.equal(await o.runOutreach(NOON + 60 * MIN), null, "more than before is");
 });
 
 test("a mail server problem keeps the company in line; a refused address does not", async () => {
