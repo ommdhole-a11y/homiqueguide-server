@@ -10,6 +10,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-builders-"));
 Object.assign(process.env, { DATA_DIR: dataDir, JWT_SECRET: "test-secret-that-is-long-enough-for-checks-123456", NODE_ENV: "test", SMS_PROVIDER: "console" });
 const { default: db } = await import("../src/db.js");
 const { createApp } = await import("../src/app.js");
+const { ownBuilderPage } = await import("../src/lib/builders.js");
 const { resetRateLimits } = await import("../src/lib/security.js");
 const sharp = (await import("sharp")).default;
 const jsQR = (await import("jsqr")).default;
@@ -79,6 +80,7 @@ test("the QR card opens the page, and an old address keeps working", async () =>
   assert.match(png.headers.get("content-disposition"), /sahyog-homes-qr-card\.png/);
   const { data, info } = await sharp(Buffer.from(await png.arrayBuffer())).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   assert.equal(jsQR(new Uint8ClampedArray(data), info.width, info.height)?.data, "https://homiqueguide.com/builders/sahyog-homes?utm_source=qr");
+  assert.equal((await get("sahyog-homes/qr-code.png")).headers.get("content-type"), "image/png");
   const pdf = await get("sahyog-homes/qr.pdf");
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
   assert.equal((await get("nobody/qr.png")).status, 404);
@@ -106,5 +108,7 @@ test("an enquiry is kept for this builder, never given to brokers or another mem
   await ask({ phone: "9833333333" });
   assert.equal(db.prepare("SELECT owner_user_id FROM leads WHERE phone = '+919833333333'").get().owner_user_id, "sahyog");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id = 'sahyog'").get().n, 1);
+  assert.deepEqual(ownBuilderPage("other"), null);
+  assert.deepEqual([ownBuilderPage("sahyog").slug, ownBuilderPage("sahyog").projects], ["sahyog-homes", 3]);
   assert.equal((await call("GET", "/api/admin/builders", null, "admin1")).body.data.builders[0].enquiries, 4);
 });

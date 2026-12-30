@@ -88,3 +88,8 @@ export function builderOf(p) {
   return db.prepare("SELECT * FROM builders WHERE active = 1").all().find((b) => namesOf(b).includes(n)) || null;
 }
 export const builderContact = (p) => (p.owner_user_id || p.organization_id ? null : builderOf(p));
+// What a builder sees about their own live page in the dashboard.
+export function ownBuilderPage(userId) {
+  const b = db.prepare("SELECT * FROM builders WHERE user_id = ? AND active = 1 ORDER BY updated_at DESC").get(userId);
+  return b ? { slug: b.slug, name: b.name, updatedAt: b.updated_at, projects: builderProjects(b).length } : null;
+}

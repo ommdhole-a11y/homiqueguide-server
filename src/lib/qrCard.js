@@ -53,7 +53,8 @@ function wrap(text, size, weight, width, max) {
   return out;
 }
 
-export const pageLink = (b) => `${SITE()}/builders/${b.slug}`;
+const pageLink = (b) => `${SITE()}/builders/${b.slug}`;
+const codeLink = (b) => `${pageLink(b)}?utm_source=qr`;
 const phoneText = (p) => (/^\+91\d{10}$/.test(p) ? `+91 ${p.slice(3, 8)} ${p.slice(8)}` : p);
 
 // Square code with our mark in the middle. Level Q still reads with a quarter
@@ -100,7 +101,7 @@ async function draw(b, scale) {
   const top = y + 38 + (bottom - y - 125 - box) / 2;
   const pad = 46; // the clear edge a scanner needs
   parts.push(`<rect x="${(W - box) / 2}" y="${top}" width="${box}" height="${box}" rx="40" fill="#fff" stroke="#DDD5F7" stroke-width="5"/>`);
-  parts.push(qrShape(`${pageLink(b)}?utm_source=qr`, (W - box) / 2 + pad, top + pad, box - pad * 2, await pngUri(fs.readFileSync(asset("logo-mark.svg")), 400, 400, { density: 300 })));
+  parts.push(qrShape(codeLink(b), (W - box) / 2 + pad, top + pad, box - pad * 2, await pngUri(fs.readFileSync(asset("logo-mark.svg")), 400, 400, { density: 300 })));
   parts.push(line("Scan to see our projects, prices and photos", top + box + 62, 40, 700, INK));
   // 3. Contact
   y = bottom + 45;
@@ -116,11 +117,18 @@ async function draw(b, scale) {
   return sharp(Buffer.from(svg), { limitInputPixels: 40_000_000 }).flatten({ background: "#fff" }).png({ compressionLevel: 9, palette: false }).toBuffer();
 }
 
+// Only the code, for small places such as the top of the page and the dashboard.
+async function drawCode(b) {
+  const mark = await pngUri(fs.readFileSync(asset("logo-mark.svg")), 300, 300, { density: 300 });
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640"><rect width="640" height="640" fill="#fff"/>${qrShape(codeLink(b), 40, 40, 560, mark)}</svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
 const cache = new Map(); // drawing takes about a second; a saved page draws anew
 export async function qrCard(b, kind) {
   const key = `${b.id}|${b.updated_at}|${b.slug}|${kind}`;
   if (cache.has(key)) return cache.get(key);
-  let file = await draw(b, kind === "pdf" ? 2 : 1);
+  let file = kind === "code" ? await drawCode(b) : await draw(b, kind === "pdf" ? 2 : 1);
   if (kind === "pdf") {
     const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `${b.name} QR card` } });
     const chunks = [];

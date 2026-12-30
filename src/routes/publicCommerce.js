@@ -126,14 +126,14 @@ router.get("/india/builders/:slug", (req, res) => {
   res.json({ data: { ...mapBuilder(b), projects: mapProperties(builderProjects(b)) } });
 });
 
-const limitCard = rateLimit({ name: "builder-qr", limit: 60, windowMs: 60 * 60_000 });
-router.get("/india/builders/:slug/qr.:kind(png|pdf)", limitCard, async (req, res) => {
+const limitCard = rateLimit({ name: "builder-qr", limit: 200, windowMs: 60 * 60_000 });
+router.get("/india/builders/:slug/:file(qr.png|qr.pdf|qr-code.png)", limitCard, async (req, res) => {
   const b = publicBuilder(req.params.slug);
   if (!b) return res.status(404).json({ error: "Page not found." });
-  const { kind } = req.params;
+  const kind = { "qr.png": "png", "qr.pdf": "pdf", "qr-code.png": "code" }[req.params.file];
   const file = await qrCard(b, kind);
   res.set({ "Content-Type": kind === "pdf" ? "application/pdf" : "image/png", "Cache-Control": "public, max-age=300", "Cross-Origin-Resource-Policy": "cross-origin" });
-  if (req.query.download) res.attachment(`${b.slug}-qr-card.${kind}`);
+  if (req.query.download) res.attachment(`${b.slug}-${kind === "code" ? "qr-code.png" : `qr-card.${kind}`}`);
   res.send(file);
 });
 
