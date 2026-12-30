@@ -9,7 +9,7 @@ const ABOUT_US = /spam|block|blacklist|reputation|\bspf\b|policy|dkim|dmarc|rate
 
 export const saysNotThere = (code, text) => code >= 500 && NOT_THERE.test(text) && !ABOUT_US.test(text);
 
-export async function addressExists(email, { port = 25, timeoutMs = 12_000, resolver = dns } = {}) {
+export async function addressExists(email, { port = 25, timeoutMs = 40_000, resolver = dns } = {}) {
   let ip;
   try {
     const mx = (await resolver.resolveMx(email.split("@")[1])).filter((m) => m.exchange).sort((a, b) => a.priority - b.priority).slice(0, 3);
