@@ -4,11 +4,15 @@
 // company listing, the member who created it), then the site's own number for
 // listings HomiqueGuide posted itself. Numbers leave the server only through
 // POST /api/public/:region/properties/:slug/contact, which records a lead.
+import { builderContact } from "./builders.js";
 import db from "../db.js";
 
 const userRow = (id) => (id ? db.prepare("SELECT name, phone FROM users WHERE id = ?").get(id) : null);
 
 export function listingContact(p) {
+  // A project of a builder with a live page shows the builder, not us.
+  const b = builderContact(p);
+  if (b) return { name: b.name, phone: b.phone, whatsapp: b.whatsapp || b.phone };
   const lister = userRow(p.owner_user_id) || (p.organization_id ? userRow(p.created_by) : null);
   const org = p.organization_id ? db.prepare("SELECT name FROM organizations WHERE id = ?").get(p.organization_id) : null;
   const site = db.prepare("SELECT site_name, phone FROM settings WHERE region = ?").get(p.region) || {};
@@ -20,7 +24,8 @@ export function listingContact(p) {
 // Company logo, or the lister's own photo.
 export function listerPhoto(p) {
   if (p.organization_id) return db.prepare("SELECT logo_url FROM organizations WHERE id = ?").get(p.organization_id)?.logo_url || "";
-  return p.owner_user_id ? db.prepare("SELECT avatar_url FROM user_profiles WHERE user_id = ?").get(p.owner_user_id)?.avatar_url || "" : "";
+  if (!p.owner_user_id) return builderContact(p)?.logo_url || "";
+  return db.prepare("SELECT avatar_url FROM user_profiles WHERE user_id = ?").get(p.owner_user_id)?.avatar_url || "";
 }
 
 // First name only for the public page ("Posted by Rahul · Owner").

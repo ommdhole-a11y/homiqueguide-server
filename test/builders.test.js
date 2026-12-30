@@ -22,7 +22,7 @@ async function call(method, url, body, as) {
 const project = (id, builder, x = {}) => db.prepare(`INSERT INTO properties (id, title, slug, region, city, type, category, purpose, price, status, moderation_status, builder_name, owner_user_id)
   VALUES (?, ?, ?, 'India', 'Pune', 'Apartment', 'residential', ?, 5000000, ?, 'approved', ?, ?)`).run(id, `Project ${id}`, id, x.purpose || "project", x.status || "Active", builder, x.owner || null);
 const user = (id, role = "user") => db.prepare("INSERT INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, 'x', ?)").run(id, id, `${id}@test.dev`, role);
-const PAGE = { name: "Sahyog Homes", slug: "sahyog-homes", color: "#0b5fa5", phone: "9876543210", highlights: ["Own land", "", "Two offices"], matchNames: ["Sahyog Homes Pvt Ltd"], active: true, agreed: true, agreedNote: "Email from the owner" };
+const PAGE = { name: "Sahyog Homes", slug: "sahyog-homes", phone: "9876543210", highlights: ["Own land", "", "Two offices"], matchNames: ["Sahyog Homes Pvt Ltd"], active: true, agreed: true, agreedNote: "Email from the owner" };
 
 before(async () => {
   user("admin1", "admin"); user("sahyog"); user("other");
@@ -37,9 +37,9 @@ beforeEach(() => resetRateLimits());
 let id;
 test("a page needs the builder's permission, a number and clean details", async () => {
   assert.equal((await call("POST", "/api/admin/builders", PAGE)).status, 401);
-  const no = await call("POST", "/api/admin/builders", { ...PAGE, agreed: false, phone: "", color: "blue", website: "javascript:alert(1)", logoUrl: "javascript:x", since: 3000, userEmail: "nobody@test.dev" }, "admin1");
+  const no = await call("POST", "/api/admin/builders", { ...PAGE, agreed: false, phone: "", website: "javascript:alert(1)", logoUrl: "javascript:x", since: 3000, userEmail: "nobody@test.dev" }, "admin1");
   assert.equal(no.status, 400);
-  assert.deepEqual(Object.keys(no.body.fields).sort(), ["agreed", "color", "logoUrl", "phone", "since", "userEmail", "website"]);
+  assert.deepEqual(Object.keys(no.body.fields).sort(), ["agreed", "logoUrl", "phone", "since", "userEmail", "website"]);
   const before = (await call("GET", "/api/admin/builders", null, "admin1")).body.data.suggestions;
   assert.deepEqual(before.find((x) => x.name === "Sahyog Homes"), { name: "Sahyog Homes", projects: 2, city: "Pune" });
   const draft = await call("POST", "/api/admin/builders", { ...PAGE, active: false, agreed: false }, "admin1");
@@ -54,11 +54,20 @@ test("a page needs the builder's permission, a number and clean details", async 
 test("live projects appear by themselves; private notes stay private", async () => {
   const { data } = (await call("GET", "/api/public/india/builders/sahyog-homes")).body;
   assert.deepEqual(data.projects.map((p) => p.slug).sort(), ["p1", "p2", "p5"]);
-  assert.deepEqual([data.color, data.phone, data.highlights], ["#0B5FA5", "+919876543210", ["Own land", "Two offices"]]);
+  assert.deepEqual([data.phone, data.highlights], ["+919876543210", ["Own land", "Two offices"]]);
   for (const k of ["agreedNote", "userEmail", "id", "matchNames"]) assert.equal(k in data, false, k);
   assert.equal((await call("GET", "/api/public/india/properties/p2")).body.data.builderSlug, "sahyog-homes");
   assert.equal((await call("GET", "/api/public/india/properties/p3")).body.data.builderSlug, "");
   assert.deepEqual((await call("GET", "/api/public/india/builders")).body.data.map((b) => [b.slug, b.projects]), [["sahyog-homes", 3]]);
+});
+
+test("our property page shows the builder and keeps the enquiry for them", async () => {
+  const p1 = (await call("GET", "/api/public/india/properties/p1")).body.data;
+  assert.deepEqual([p1.listerName, p1.listedBy, p1.canCall], ["Sahyog Homes", "builder", true]);
+  assert.notEqual((await call("GET", "/api/public/india/properties/p5")).body.data.listerName, "Sahyog Homes", "another member's listing keeps their name");
+  const seen = await call("POST", "/api/public/india/properties/p1/contact", { channel: "call", name: "Asha", phone: "9844444444", consent: true });
+  assert.deepEqual(seen.body.data, { name: "Sahyog Homes", phone: "+919876543210", whatsapp: "+919876543210" });
+  assert.equal(db.prepare("SELECT builder_id FROM leads WHERE phone = '+919844444444'").get().builder_id, id);
 });
 
 test("an enquiry is kept for this builder, never given to brokers or another member", async () => {
@@ -78,5 +87,5 @@ test("an enquiry is kept for this builder, never given to brokers or another mem
   await ask({ phone: "9833333333" });
   assert.equal(db.prepare("SELECT owner_user_id FROM leads WHERE phone = '+919833333333'").get().owner_user_id, "sahyog");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id = 'sahyog'").get().n, 1);
-  assert.equal((await call("GET", "/api/admin/builders", null, "admin1")).body.data.builders[0].enquiries, 3);
+  assert.equal((await call("GET", "/api/admin/builders", null, "admin1")).body.data.builders[0].enquiries, 4);
 });

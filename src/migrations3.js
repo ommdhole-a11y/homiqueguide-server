@@ -185,13 +185,13 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
     },
   },
   {
-    // Pages in a builder's own name, logo and number: /builders/<slug>.
+    // Pages in a builder's own name, with their logo and number: /builders/<slug>.
     id: "022_builder_pages",
     up(db) {
       db.exec(`
         CREATE TABLE builders (
           id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, match_names TEXT NOT NULL DEFAULT '[]',
-          logo_url TEXT NOT NULL DEFAULT '', cover_url TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#1F2937', tagline TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '',
+          logo_url TEXT NOT NULL DEFAULT '', cover_url TEXT NOT NULL DEFAULT '', tagline TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '',
           phone TEXT NOT NULL DEFAULT '', whatsapp TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', hours TEXT NOT NULL DEFAULT '',
           since INTEGER, delivered TEXT NOT NULL DEFAULT '', rera_number TEXT NOT NULL DEFAULT '', highlights TEXT NOT NULL DEFAULT '[]',
           user_id TEXT REFERENCES users(id) ON DELETE SET NULL, active INTEGER NOT NULL DEFAULT 0, agreed_at TEXT, agreed_note TEXT NOT NULL DEFAULT '',

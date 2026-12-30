@@ -116,8 +116,8 @@ router.get("/india/dealers/:slug", (req, res) => {
 // ------------------------------------------------ builder pages
 
 router.get("/india/builders", (_req, res) => res.json({ data: db.prepare("SELECT * FROM builders WHERE active = 1 ORDER BY name COLLATE NOCASE").all().map((b) => {
-  const { slug, name, logoUrl, color, tagline, city, updatedAt } = mapBuilder(b);
-  return { slug, name, logoUrl, color, tagline, city, updatedAt, projects: builderProjects(b).length };
+  const { slug, name, logoUrl, tagline, city, updatedAt } = mapBuilder(b);
+  return { slug, name, logoUrl, tagline, city, updatedAt, projects: builderProjects(b).length };
 }) }));
 router.get("/india/builders/:slug", (req, res) => {
   const b = publicBuilder(req.params.slug);

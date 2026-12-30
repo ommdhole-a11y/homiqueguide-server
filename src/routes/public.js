@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { builderSlugFor } from "../lib/builders.js";
+import { builderOf } from "../lib/builders.js";
 import db from "../db.js";
 import { mapProperties, mapProperty, mapFaq, mapSeoPage, mapSettings, mapBanner } from "../mappers.js";
 import { normalizeRegion } from "../middleware/auth.js";
@@ -48,7 +48,8 @@ router.get("/:region/properties/:slug", requireRegion, (req, res) => {
     )
     .get(req.region, req.params.slug);
   if (!row) return res.status(404).json({ error: "Property not found." });
-  res.json({ data: { ...mapProperty(row), builderSlug: row.purpose === "project" ? builderSlugFor(row.builder_name) : "" } });
+  const b = builderOf(row);
+  res.json({ data: { ...mapProperty(row), builderSlug: b?.slug || "", builderPageName: b?.name || "", builderLogo: b?.logo_url || "" } });
 });
 
 router.get("/:region/faqs", requireRegion, (req, res) => {

@@ -5,6 +5,7 @@
 // Same phone + same property within DUPLICATE_DAYS adds to the existing lead.
 
 import { nanoid } from "nanoid";
+import { builderContact } from "./builders.js";
 import db from "../db.js";
 import { notify } from "./notify.js";
 
@@ -105,6 +106,8 @@ export function createListingLead({ property, name, email, phone, message, sourc
   let ownerUserId = null;
   let orgId = null;
   let assignedTo = null;
+  const builder = builderContact(property); // keeps the enquiry for the builder
+  if (builder) ownerUserId = assignedTo = builder.user_id;
   if (property.organization_id) {
     orgId = property.organization_id;
     assignedTo = pickAssignee(orgId, property.created_by);
@@ -119,6 +122,7 @@ export function createListingLead({ property, name, email, phone, message, sourc
        organization_id, assigned_to, buyer_user_id, stage, budget, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 'New', ?, ?, date('now'), ?, ?, ?, ?, ?, 'new', ?, datetime('now'))`
   ).run(id, name, email || "", phone, interest, region, message || "", source, property.id, ownerUserId, orgId, assignedTo, buyerUserId || null, budget || "");
+  if (builder) db.prepare("UPDATE leads SET builder_id = ? WHERE id = ?").run(builder.id, id);
   addActivity(id, null, "created", message || "", { source });
   if (assignedTo) notify(assignedTo, "lead_new", `New enquiry from ${name}`, property.title, `/leads/${id}`);
   else if (orgId) for (const m of orgManagers(orgId)) notify(m, "lead_new", `New unassigned enquiry from ${name}`, property.title, `/leads/${id}`);

@@ -2,6 +2,7 @@ import db from "./db.js";
 import { imageAlt } from "./lib/seo.js";
 import { readApprovals, reraName } from "./lib/approvals.js";
 import { findCity, pointOf } from "./lib/geo.js";
+import { builderContact } from "./lib/builders.js";
 import { listerPhoto, listingContact, publicListerName } from "./lib/listingContact.js";
 
 const mediaOf = (ids) =>
@@ -104,7 +105,7 @@ export function mapProperty(row, { media = row ? mediaOf([row.id]) : [] } = {}) 
     floorPlans: media
       .filter((m) => m.kind === "floor_plan")
       .map(({ url, caption }) => ({ url, caption, alt: imageAlt(row, { caption, kind: "floor_plan" }) })),
-    listedBy: row.listed_by || "admin",
+    listedBy: builderContact(row) ? "builder" : row.listed_by || "admin",
     ownerListing: Boolean(row.owner_user_id || row.organization_id),
     // Never the number itself: buyers get it from the contact endpoint.
     listerName: publicListerName(row, contact),
