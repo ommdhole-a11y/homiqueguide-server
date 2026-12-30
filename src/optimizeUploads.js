@@ -45,6 +45,8 @@ export async function optimizeUploads() {
     "SELECT cover_url AS u FROM projects",
     "SELECT document_url AS u FROM verification_requests",
     "SELECT avatar_url AS u FROM user_profiles",
+    "SELECT logo_url AS u FROM builders",
+    "SELECT cover_url AS u FROM builders",
     "SELECT cover_url AS u FROM blog_posts",
     "SELECT cover_url AS u FROM news_posts",
   ];

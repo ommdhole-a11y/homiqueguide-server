@@ -148,7 +148,7 @@ router.post("/subscriptions/:id", (req, res) => {
 
 // Leads that may be handed to a package: ours (not a member's own listing), with
 // a phone number, not given to anyone yet.
-const FREE_LEAD = "l.region = 'India' AND l.deleted_at IS NULL AND l.phone <> '' AND l.status NOT IN ('Lost','Closed') AND l.owner_user_id IS NULL AND l.organization_id IS NULL AND l.project_id IS NULL AND l.assigned_to IS NULL AND l.source NOT LIKE 'packages_%' AND l.source <> 'dealers'";
+const FREE_LEAD = "l.region = 'India' AND l.deleted_at IS NULL AND l.phone <> '' AND l.status NOT IN ('Lost','Closed') AND l.owner_user_id IS NULL AND l.organization_id IS NULL AND l.project_id IS NULL AND l.assigned_to IS NULL AND l.builder_id IS NULL AND l.source NOT LIKE 'packages_%' AND l.source <> 'dealers'";
 router.get("/subscriptions/:id/leads", (req, res) => {
   const s = db.prepare("SELECT * FROM subscriptions WHERE id = ?").get(req.params.id);
   if (!s) return bad(res, "Package not found.", 404);

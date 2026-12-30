@@ -28,6 +28,7 @@ const OF_PROPERTY = ["property_enquiry", "site_visit_request", "visit_booking", 
 export function leadGroup(l) {
   if (["whatsapp_bot", "whatsapp"].includes(l.source)) return "whatsapp";
   if (l.source === "dealers") return "dealers";
+  if (l.source === "builder_page") return "property";
   if (String(l.source).startsWith("packages_")) return "packages";
   if (l.property_id || l.project_id || OF_PROPERTY.includes(l.source)) return "property";
   if (!l.source || l.source === "contact") return "contact";

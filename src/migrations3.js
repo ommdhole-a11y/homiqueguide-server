@@ -184,4 +184,22 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
       BUILDER_PACKAGES.forEach((p, i) => add.run({ code: p.code, name: p.name, description: p.description, price: p.price * 100, days: p.days, features: JSON.stringify(p.features), entitlements: JSON.stringify(p.entitlements), refund: REFUND_RULE, popular: p.popular ? 1 : 0, sort: 130 + i }));
     },
   },
+  {
+    // Pages in a builder's own name, logo and number: /builders/<slug>.
+    id: "022_builder_pages",
+    up(db) {
+      db.exec(`
+        CREATE TABLE builders (
+          id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, match_names TEXT NOT NULL DEFAULT '[]',
+          logo_url TEXT NOT NULL DEFAULT '', cover_url TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '#1F2937', tagline TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '',
+          phone TEXT NOT NULL DEFAULT '', whatsapp TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', hours TEXT NOT NULL DEFAULT '',
+          since INTEGER, delivered TEXT NOT NULL DEFAULT '', rera_number TEXT NOT NULL DEFAULT '', highlights TEXT NOT NULL DEFAULT '[]',
+          user_id TEXT REFERENCES users(id) ON DELETE SET NULL, active INTEGER NOT NULL DEFAULT 0, agreed_at TEXT, agreed_note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      addColumn(db, "leads", "builder_id", "TEXT");
+      db.exec("CREATE INDEX idx_leads_builder ON leads (builder_id) WHERE builder_id IS NOT NULL");
+    },
+  },
 ];
