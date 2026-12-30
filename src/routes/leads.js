@@ -83,7 +83,7 @@ router.get("/", requireAuth, (req, res) => {
 router.get("/assignees", requireAuth, (req, res) => {
   const q = `%${String(req.query.q || "").trim().slice(0, 60).replace(/[%_]/g, "")}%`;
   const rows = db.prepare(`SELECT u.id, u.name, u.email, u.phone, u.role, u.active_role AS activeRole FROM users u
-    WHERE u.status = 'active' AND u.role <> 'mail_staff' AND u.deleted_at IS NULL AND (u.name LIKE @q OR u.email LIKE @q OR u.phone LIKE @q)
+    WHERE u.status = 'active' AND u.role <> 'staff' AND u.deleted_at IS NULL AND (u.name LIKE @q OR u.email LIKE @q OR u.phone LIKE @q)
     ORDER BY u.role IN ('admin', 'super_admin') DESC, u.name COLLATE NOCASE LIMIT 30`).all({ q });
   res.json({ data: rows.map(({ role, ...u }) => ({ ...u, staff: ["admin", "super_admin"].includes(role) })) });
 });

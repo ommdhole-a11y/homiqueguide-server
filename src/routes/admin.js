@@ -4,7 +4,8 @@
 
 import { Router } from "express";
 import db from "../db.js";
-import { requireAuth } from "../middleware/auth.js";
+import { mailBoxesOf, requireAuth } from "../middleware/auth.js";
+import { unreadIn } from "../lib/mailbox.js";
 import { audit } from "../lib/security.js";
 import { metrics } from "../lib/metrics.js";
 import { revokeAllSessions } from "../lib/accounts.js";
@@ -24,10 +25,11 @@ const clip = (v, n) => String(v ?? "").trim().slice(0, n);
 // How fast the API answers (p50, p95) and what fails, since it last started.
 router.get("/metrics", (_req, res) => res.json({ data: metrics() }));
 
-router.get("/overview", (_req, res) => {
+// Employees get only the counts of their own sections.
+const COUNT_OF = { pendingListings: "moderation", openReports: "reports", pendingVerifications: "verifications", flaggedUsers: "flagged", reraToCheck: "rera", pendingPayments: "packages" };
+router.get("/overview", (req, res) => {
   const count = (sql, ...a) => db.prepare(sql).get(...a).n;
-  res.json({
-    data: {
+  const data = {
       users: count("SELECT COUNT(*) n FROM users WHERE role = 'member' AND deleted_at IS NULL"),
       newUsersWeek: count("SELECT COUNT(*) n FROM users WHERE role = 'member' AND created_at >= datetime('now','-7 days')"),
       roles: db.prepare("SELECT r.role, COUNT(*) n FROM user_roles r JOIN users u ON u.id = r.user_id WHERE u.deleted_at IS NULL GROUP BY r.role").all(),
@@ -42,8 +44,10 @@ router.get("/overview", (_req, res) => {
       unreadMail: count("SELECT COUNT(*) n FROM mail_messages WHERE direction = 'in' AND read_at IS NULL AND done_at IS NULL"),
       organizations: count("SELECT COUNT(*) n FROM organizations WHERE deleted_at IS NULL"),
       leadsWeek: count("SELECT COUNT(*) n FROM leads WHERE created_at >= datetime('now','-7 days') AND deleted_at IS NULL"),
-    },
-  });
+  };
+  if (!req.user.access) return res.json({ data });
+  const own = Object.fromEntries(Object.entries(COUNT_OF).filter(([, s]) => req.user.access[s]).map(([k]) => [k, data[k]]));
+  res.json({ data: { ...own, unreadMail: unreadIn(mailBoxesOf(req.user).read) } });
 });
 
 // ---------------------------------------------------------------- moderation

@@ -23,6 +23,7 @@ import publicPlacesRoutes from "./routes/publicPlaces.js";
 import adminSmartRoutes from "./routes/adminSmart.js";
 import adminMailRoutes from "./routes/adminMail.js";
 import adminOutreachRoutes from "./routes/adminOutreach.js";
+import adminStaffRoutes from "./routes/adminStaff.js";
 import adminBuilderRoutes from "./routes/adminBuilders.js";
 import adminCommerceRoutes from "./routes/adminCommerce.js";
 import publicCommerceRoutes from "./routes/publicCommerce.js";
@@ -89,6 +90,7 @@ export function createApp() {
   app.use("/api/admin/builders", adminBuilderRoutes);
   app.use("/api/admin/whatsapp", adminWhatsappRoutes);
   app.use("/api/admin/outreach", adminOutreachRoutes);
+  app.use("/api/admin/staff", adminStaffRoutes);
   app.use("/api/admin", adminMailRoutes); // before the others: mail staff may open only this
   app.use("/api/admin", adminSmartRoutes);
   app.use("/api/admin", adminCommerceRoutes);

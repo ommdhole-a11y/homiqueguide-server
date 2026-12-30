@@ -87,10 +87,10 @@ test("reading, search, done, move", async () => {
 });
 
 test("a person sees and answers only the addresses given", async () => {
-  const bad = await admin("POST", "/api/admin/mail/staff", { name: "Asha", email: "admin@site.in", read: ["support"] });
+  const bad = await admin("POST", "/api/admin/staff", { name: "Asha", email: "admin@site.in", mail: { read: ["support"] } });
   assert.equal(bad.status, 409);
-  const p = (await admin("POST", "/api/admin/mail/staff", { name: "Asha", email: "asha@site.in", read: ["support", "sales", "nope"], reply: ["support", "billing"] })).body.data;
-  assert.deepEqual([p.read, p.reply, p.ready], [["support", "sales"], ["support"], false]);
+  const p = (await admin("POST", "/api/admin/staff", { name: "Asha", email: "asha@site.in", mail: { read: ["support", "sales", "nope"], reply: ["support", "billing"] } })).body.data;
+  assert.deepEqual([p.mail.read, p.mail.reply, p.ready], [["support", "sales"], ["support"], false]);
   const token = p.invite.devLink.split("#")[1];
   const none = as("");
   assert.equal((await as(token)("GET", "/api/admin/mail")).status, 401, "the link is not a login");
@@ -98,11 +98,11 @@ test("a person sees and answers only the addresses given", async () => {
   assert.equal((await none("POST", "/api/auth/setup", { token, password: "long-enough-1" })).status, 200);
   assert.equal((await none("POST", "/api/auth/setup", { token, password: "long-enough-2" })).status, 400, "works once");
   const login = await none("POST", "/api/auth/login", { email: "asha@site.in", password: "long-enough-1" });
-  assert.equal(login.body.user.role, "mail_staff");
+  assert.equal(login.body.user.role, "staff");
   const asha = as(login.body.token);
   const list = (await asha("GET", "/api/admin/mail")).body.data;
   assert.deepEqual([...new Set(list.items.map((x) => x.box))].sort(), ["sales", "support"]);
-  for (const u of ["/api/admin/overview", "/api/admin/mail/staff", "/api/admin/mail/log", "/api/admin/storage", "/api/admin/members", "/api/leads", "/api/admin/orders", "/api/admin/listings", "/api/admin/builders", "/api/admin/whatsapp"]) assert.equal((await asha("GET", u)).status, 403, u);
+  for (const u of ["/api/admin/staff", "/api/admin/mail/log", "/api/admin/storage", "/api/admin/members", "/api/leads", "/api/admin/orders", "/api/admin/listings", "/api/admin/builders", "/api/admin/whatsapp"]) assert.equal((await asha("GET", u)).status, 403, u);
   assert.equal((await asha("POST", "/api/uploads")).status, 403);
   assert.equal((await asha("GET", "/api/admin/mail?box=billing")).status, 403);
   const bill = db.prepare("SELECT id FROM mail_messages WHERE box = 'billing'").get().id;
@@ -118,7 +118,7 @@ test("a person sees and answers only the addresses given", async () => {
   assert.deepEqual([row.to_text, row.sent_as, row.box, row.direction], ["ravi@buyer.in", "support@homiqueguide.com", "support", "out"]);
   assert.equal((await asha("GET", `/api/admin/mail/m/${mine}`)).body.data.thread.length, 3);
   assert.equal((await admin("POST", "/api/admin/mail/send", { box: "content", to: "bad", text: "" })).status, 400);
-  await admin("PUT", `/api/admin/mail/staff/${p.id}`, { active: false });
+  await admin("POST", `/api/admin/staff/${p.id}/active`, { active: false });
   assert.equal((await asha("GET", "/api/admin/mail")).status, 401, "turned off at once");
   assert.equal((await as("")("GET", "/api/admin/mail")).status, 401);
 });

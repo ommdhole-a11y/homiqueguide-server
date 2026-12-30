@@ -1,8 +1,7 @@
 import { Router } from "express";
 import jwt from "jsonwebtoken";
 import db from "../db.js";
-import { mapUser } from "../mappers.js";
-import { requirePanel, passwordMark, setupUser, PANEL_ROLES } from "../middleware/auth.js";
+import { panelUser, requirePanel, passwordMark, setupUser, PANEL_ROLES } from "../middleware/auth.js";
 import { rateLimit, audit } from "../lib/security.js";
 import { checkPassword, hashPassword, upgradeHash } from "../lib/passwords.js";
 import { passwordProblem } from "../lib/validate.js";
@@ -21,7 +20,10 @@ router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 *
     return res.status(400).json({ error: "Email and password are required." });
   }
 
-  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(String(email).toLowerCase());
+  // Employees may type their ID (HQ101) in place of the email.
+  const typed = String(email).trim();
+  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(typed.toLowerCase())
+    || db.prepare("SELECT u.* FROM users u JOIN staff_profiles s ON s.user_id = u.id WHERE s.code = ?").get(typed.toUpperCase());
   const ok =
     user &&
     user.password_hash &&
@@ -31,7 +33,7 @@ router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 *
     (await checkPassword(password, user.password_hash));
   if (!ok) {
     audit(req, 'admin.login_failed', { actorId: user?.id || null, meta: { email: String(email).toLowerCase() } });
-    return res.status(401).json({ error: "Invalid email or password." });
+    return res.status(401).json({ error: "Invalid email, employee ID or password." });
   }
 
   await upgradeHash(db, user, password);
@@ -41,7 +43,7 @@ router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 *
 
   return res.json({
     token,
-    user: mapUser(user),
+    user: panelUser(user),
   });
 });
 
@@ -68,7 +70,7 @@ router.post("/password", requirePanel, rateLimit({ name: "admin-password", limit
   res.json({ token: makeToken(byId(user.id)) });
 });
 
-// Someone given mail access chooses their password from the emailed link.
+// An employee chooses their password from the emailed link.
 router.post("/setup", rateLimit({ name: "staff-setup", limit: 10, windowMs: 15 * 60_000 }), async (req, res) => {
   const user = setupUser(req.body?.token);
   if (!user) return res.status(400).json({ error: "This link was used already or has expired. Ask the admin for a new one." });
@@ -78,7 +80,7 @@ router.post("/setup", rateLimit({ name: "staff-setup", limit: 10, windowMs: 15 *
   // Only if nobody used the link in the meantime.
   const done = db.prepare("UPDATE users SET password_hash = ?, email_verified = 1, updated_at = datetime('now') WHERE id = ? AND password_hash = ?").run(await hashPassword(next), user.id, user.password_hash);
   if (!done.changes) return res.status(400).json({ error: "This link was used already." });
-  audit(req, "mail_staff.password_set", { actorId: user.id });
+  audit(req, "employee.password_set", { actorId: user.id });
   res.json({ data: { email: user.email } });
 });
 
