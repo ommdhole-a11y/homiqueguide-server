@@ -228,4 +228,22 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
       db.prepare("DELETE FROM user_roles WHERE role = 'channel_partner'").run();
     },
   },
+  {
+    // Owner packages for 15 days, 1, 3 and 6 months at 300 to 400 rupees a day,
+    // still hidden. One that staff changed, showed or sold is left as it is.
+    id: "024_owner_packages",
+    up(db) {
+      const old = { owner_featured: 49900, owner_premium: 99900, owner_boost: 149900 };
+      const set = db.prepare(`UPDATE plans SET name = @name, description = @description, price_paise = @price, duration_days = @days, features = @features, entitlements = @entitlements, sort_order = @sort
+        WHERE code = @code AND price_paise = @old AND active = 0 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.plan_code = plans.code)`);
+      const add = db.prepare(`INSERT OR IGNORE INTO plans (code, audience, name, description, price_paise, duration_days, gst_rate, features, entitlements, refund_policy, popular, active, sort_order)
+        SELECT @code, 'owner', @name, @description, @price, @days, gst_rate, @features, @entitlements, ?, 0, 0, @sort FROM plans WHERE code = 'owner_boost'`);
+      // On a new database migration 019 already added the row, with these prices.
+      PACKAGES.filter((p) => p.audience === "owner" && p.price).forEach((p, i) => {
+        const row = { code: p.code, name: p.name, description: p.description, price: p.price * 100, days: p.days, features: JSON.stringify(p.features), entitlements: JSON.stringify(p.entitlements), sort: 101 + i };
+        if (old[p.code]) set.run({ ...row, old: old[p.code] });
+        else add.run(row, REFUND_RULE);
+      });
+    },
+  },
 ];
