@@ -3,6 +3,7 @@
 // development logs the message and production reports email as unavailable.
 
 import nodemailer from "nodemailer";
+import db from "../db.js";
 import { isProduction } from "../lib/security.js";
 import { isUndeliverable } from "../lib/emailAddress.js";
 
@@ -45,19 +46,45 @@ function layout(title, bodyHtml) {
   </td></tr></table></body></html>`;
 }
 
+// The admin panel lists what was sent (never the text: it may hold a code or a link).
+function note(to, subject, status, error = "") {
+  try {
+    db.prepare("INSERT INTO mail_log (to_email, subject, status, error) VALUES (?, ?, ?, ?)").run(String(to).slice(0, 254), String(subject).slice(0, 200), status, String(error).slice(0, 200));
+  } catch (e) {
+    console.error("Mail list failed:", e.message);
+  }
+}
+
 // Resolves to true when the mail went out, false when the address cannot receive mail.
-export async function sendEmail({ to, subject, text, html, attachments }) {
+// logAs: subject shown in the admin list when the real one holds a code.
+export async function sendEmail({ to, subject, text, html, attachments, logAs = subject, from = process.env.MAIL_FROM, ...more }) {
   if (emailIsDevMode()) {
     console.log(`[dev email] To: ${to} | ${subject}\n${text}`);
+    note(to, logAs, "test");
     return true;
   }
   if (!emailConfigured()) throw new Error("Email is not configured.");
   if (await isUndeliverable(to)) {
     console.warn("Email skipped: the address cannot receive mail.");
+    note(to, logAs, "skipped", "The address cannot receive mail.");
     return false;
   }
-  await getTransport().sendMail({ from: process.env.MAIL_FROM, to, subject, text, html, attachments });
+  try {
+    await getTransport().sendMail({ from, to, subject, text, html, attachments, ...more });
+  } catch (e) {
+    note(to, logAs, "failed", e.message);
+    throw e;
+  }
+  note(to, logAs, "sent");
   return true;
+}
+
+export function sendStaffInvite(to, name, link) {
+  const text = `Hi ${name},\n\nYou can now read HomiqueGuide mail in the admin panel. Choose your password here (the link works once, for 2 days):\n${link}\n\nIf you did not expect this, ignore this email.`;
+  const html = layout("Your HomiqueGuide mail access", `<p>Hi ${escape(name)},</p><p>You can now read HomiqueGuide mail in the admin panel. The link works once, for 2 days.</p>
+     <p style="margin:24px 0"><a href="${escape(link)}" style="background:#6633EC;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700">Choose my password</a></p>
+     <p style="font-size:13px;color:#74748A">If you did not expect this, ignore this email.</p>`);
+  return sendEmail({ to, subject: "Your HomiqueGuide mail access", text, html });
 }
 
 export function sendPasswordResetEmail(to, name, link) {
@@ -108,5 +135,5 @@ If you did not ask for this, you can ignore this email.`;
      <p style="margin:20px 0;font-size:32px;font-weight:700;letter-spacing:8px;color:#6633EC">${escape(code)}</p>
      <p style="font-size:13px;color:#74748A">It expires in 5 minutes. Never share it with anyone, including HomiqueGuide staff. If you did not ask for this, ignore this email.</p>`
   );
-  return sendEmail({ to, subject: `${code} is your HomiqueGuide code`, text, html });
+  return sendEmail({ to, subject: `${code} is your HomiqueGuide code`, logAs: "Your HomiqueGuide code", text, html });
 }

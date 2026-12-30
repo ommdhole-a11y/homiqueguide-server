@@ -13,7 +13,6 @@ export const NOTIFICATION_KINDS = {
   property_moderation: "Listing review result",
   team: "Team updates",
   booking: "Bookings",
-  partner: "Channel partner updates",
   verification: "Verification result",
   message: "New chat message",
   alert: "Saved search alerts",

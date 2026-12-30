@@ -1,5 +1,6 @@
 import "dotenv/config";
 import db from "./db.js";
+import { mailboxReady, syncMail } from "./lib/mailbox.js";
 import { seed } from "./seed.js";
 import { createApp } from "./app.js";
 import { optimizeUploads } from "./optimizeUploads.js";
@@ -37,6 +38,11 @@ const server = createApp().listen(port, () => {
   // Alerts, prices, trust scores, reports, backups (lib/jobs.js).
   setInterval(runJobs, 5 * 60_000).unref();
   setTimeout(runJobs, 20_000).unref();
+  // New mail for support@, sales@ and the others (lib/mailbox.js).
+  if (mailboxReady()) {
+    setInterval(syncMail, 2 * 60_000).unref();
+    setTimeout(syncMail, 10_000).unref();
+  }
   // Messages we start on WhatsApp (lib/waCampaign.js).
   setInterval(() => {
     runWhatsApp();

@@ -73,6 +73,19 @@ async function cloudinaryRemove(keys) {
   }
 }
 
+// What the image store itself reports: room, traffic and the plan's limit.
+export async function accountUsage() {
+  if (storageDriver() !== "cloudinary") return null;
+  const c = cloudinary();
+  const r = await fetch(`https://api.cloudinary.com/v1_1/${c.cloud}/usage`, { headers: { Authorization: "Basic " + Buffer.from(`${c.apiKey}:${c.apiSecret}`).toString("base64") }, signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) throw new Error(`Cloudinary usage failed (${r.status})`);
+  const u = await r.json();
+  return {
+    plan: u.plan, updated: u.last_updated, files: u.resources ?? u.objects?.usage ?? null, storage: u.storage?.usage ?? null, bandwidth: u.bandwidth?.usage ?? null, transformations: u.transformations?.usage ?? null,
+    credits: u.credits ? { used: u.credits.usage, limit: u.credits.limit, percent: u.credits.used_percent, storage: u.storage?.credits_usage ?? 0, bandwidth: u.bandwidth?.credits_usage ?? 0, transformations: u.transformations?.credits_usage ?? 0 } : null,
+  };
+}
+
 let client = null;
 async function r2() {
   if (client) return client;

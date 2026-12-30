@@ -9,8 +9,7 @@ The user dashboard lives at **my.homiqueguide.com** (repo `homiqueguide-dashboar
 | Buyer / Tenant | Saved properties, My enquiries (with site visits) |
 | Owner, Agent, Broker | My properties (7-step wizard, drafts, review), Leads (list + Kanban), Site visits, Follow-ups, Analytics |
 | Agency (company) | Everything above for the company, plus Team: invites, roles (owner/admin/manager/agent), lead routing, performance, brokerage |
-| Developer (company) | Projects, unit inventory grid, bookings, channel partners and their commissions, Team |
-| Channel partner | Developer projects, register a buyer (first registration wins for 30 days), My registered leads, Commissions |
+| Developer (company) | Projects, unit inventory grid, bookings, Team |
 
 One account can hold several roles; the top bar switches the active role. Every request is checked on the server (`src/lib/access.js`); a record the caller may not see returns 404.
 

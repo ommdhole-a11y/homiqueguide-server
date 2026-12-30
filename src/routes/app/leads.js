@@ -47,7 +47,6 @@ function mapLeadRow(l) {
     organizationId: l.organization_id,
     assignedTo: l.assigned_to,
     assignedName: l.assigned_name || "",
-    fromPartner: Boolean(l.partner_user_id),
     nextFollowUpAt: l.next_follow_up_at,
     createdAt: l.created_at,
     updatedAt: l.updated_at || l.created_at,

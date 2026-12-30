@@ -1,10 +1,9 @@
-// Public: packages on sale, callback requests, partner applications, broker
+// Public: packages on sale, callback requests, broker
 // pages and payment webhooks. Mounted at /api/public.
 import { Router } from "express";
 import db from "../db.js";
 import { mapProperties } from "../mappers.js";
-import { parseCookies, rateLimit } from "../lib/security.js";
-import { loadAccount } from "../lib/accounts.js";
+import { rateLimit } from "../lib/security.js";
 import { cleanString, normalizeEmail, normalizePhone } from "../lib/validate.js";
 import { getConfig } from "../lib/config.js";
 import { hasEntitlement, mapPlan } from "../lib/plans.js";
@@ -13,7 +12,6 @@ import { builderProjects, mapBuilder, publicBuilder } from "../lib/builders.js";
 import { qrCard } from "../lib/qrCard.js";
 import { dealerBySlug, dealerListings, listedBy, qrSubject } from "../lib/qrSubjects.js";
 import { recommend } from "../lib/recommend.js";
-import { apply } from "../lib/partners.js";
 import { addActivity } from "../lib/leads.js";
 import { notify } from "../lib/notify.js";
 import { sendEmail } from "../services/email.js";
@@ -23,7 +21,7 @@ const router = Router();
 
 router.get("/india/plans", (_req, res) => {
   const { definition, delivery, unused, reportDays } = getConfig("lead_rules");
-  res.json({ data: db.prepare("SELECT * FROM plans WHERE active = 1 ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), canBuy: canBuy(p) })), leadRules: definition ? { definition, delivery, unused, reportDays } : null });
+  res.json({ data: db.prepare("SELECT * FROM plans WHERE active = 1 AND audience <> 'partner' ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), canBuy: canBuy(p) })), leadRules: definition ? { definition, delivery, unused, reportDays } : null });
 });
 
 // Which package fits, by the rules in the admin settings. Nothing is saved.
@@ -41,12 +39,7 @@ function tellStaff(subject, lines) {
   const esc = (s) => s.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[c]);
   Promise.resolve().then(() => sendEmail({ to, subject, text, html: `<p>${esc(text).replace(/\n/g, "<br>")}</p>` })).catch((e) => console.error("Staff email failed:", e.message));
 }
-const refCode = (req) => {
-  const c = String(parseCookies(req).hq_ref || "").slice(0, 20);
-  return c && db.prepare("SELECT 1 FROM partner_applications WHERE code = ? AND status = 'approved'").get(c) ? c : "";
-};
-
-const CATEGORY = { owner: "Property owner", agent: "Broker or agent", developer: "Builder or developer", partner: "Channel partner" };
+const CATEGORY = { owner: "Property owner", agent: "Broker or agent", developer: "Builder or developer" };
 const limitForm = rateLimit({ name: "package-form", limit: 8, windowMs: 60 * 60_000 });
 
 router.post("/india/callback", limitForm, (req, res) => {
@@ -87,18 +80,8 @@ router.post("/india/callback", limitForm, (req, res) => {
     db.prepare("UPDATE leads SET owner_user_id = ?, assigned_to = ? WHERE id = ?").run(dealer.id, dealer.id, r.data.id);
     notify(dealer.id, "lead_new", `New enquiry from ${v.name}`, "From your HomiqueGuide page", `/leads/${r.data.id}`);
   } else {
-    db.prepare("UPDATE leads SET partner_ref = ? WHERE id = ?").run(refCode(req), r.data.id);
     tellStaff(`Callback request: ${CATEGORY[b.category]}`, [v.name, v.phone, v.email, message]);
   }
-  res.status(201).json({ success: true });
-});
-
-router.post("/india/partner-application", limitForm, loadAccount, (req, res) => {
-  if (req.body?.website) return res.status(201).json({ success: true });
-  const r = apply(req.body || {}, req.account);
-  if (r.fields) return res.status(400).json({ error: "Please fix the highlighted fields.", fields: r.fields });
-  if (r.duplicate) return res.status(409).json({ error: "We already have an application with this mobile number or email. Our team will contact you." });
-  tellStaff("New channel partner application", [cleanString(req.body.name, 100), cleanString(req.body.city, 80), "Open Admin > Partner programme to review it."]);
   res.status(201).json({ success: true });
 });
 

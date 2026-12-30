@@ -13,7 +13,7 @@ import { emailConfigured, emailIsDevMode, sendEmail } from "../../services/email
 import { fail, notFound, str, text, oneOf } from "./helpers.js";
 
 const router = Router();
-const PERSONAL_ROLES = ["buyer", "tenant", "owner", "agent", "broker", "channel_partner"];
+const PERSONAL_ROLES = ["buyer", "tenant", "owner", "agent", "broker"];
 const MEMBER_ROLES = ["admin", "manager", "agent"];
 const INVITE_DAYS = 7;
 const dashboardUrl = () => (process.env.DASHBOARD_URL || "http://localhost:5174").replace(/\/$/, "");

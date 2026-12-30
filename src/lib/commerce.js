@@ -7,7 +7,7 @@ import { cleanString, normalizeEmail, normalizePhone } from "./validate.js";
 import { PROVIDERS, PaymentError, readyProviders } from "./payments.js";
 import { addSubscription, audiencesOf, endPromotions, mapPlan, needsProperty, refreshFeatured, startWaiting } from "./plans.js";
 import { notify } from "./notify.js";
-import { audit, parseCookies } from "./security.js";
+import { audit } from "./security.js";
 
 export class OrderError extends Error {
   constructor(message, status = 400, fields) { super(message); this.status = status; this.fields = fields; }
@@ -77,12 +77,6 @@ export function readBilling(b = {}, account) {
   return v;
 }
 
-export function partnerFrom(req, userId) {
-  const code = parseCookies(req).hq_ref;
-  if (!code) return null;
-  return db.prepare("SELECT id FROM partner_applications WHERE code = ? AND status = 'approved' AND COALESCE(user_id, '') <> ?").get(String(code).slice(0, 20), userId || "-")?.id || null;
-}
-
 export async function createOrder(req, { plan, property, billing, coupon, provider }) {
   const me = req.account.id;
   if (needsProperty(plan) && !property) throw new OrderError("Choose the property to promote.", 400, { propertyId: "Choose a property." });
@@ -100,8 +94,8 @@ export async function createOrder(req, { plan, property, billing, coupon, provid
   }
   const id = nanoid();
   const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(2, 10).replace(/-/g, "");
-  db.prepare(`INSERT INTO orders (id, number, user_id, plan_code, property_id, snapshot, billing, list_paise, discount_paise, base_paise, tax_paise, total_paise, coupon_code, partner_id, provider)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, `ORD-${day}-${String(next("order")).padStart(5, "0")}`, me, plan.code, property?.id || null, snapshot, JSON.stringify(billing), q.list, q.discount, q.base, q.tax, q.total, q.coupon, partnerFrom(req, me), how);
+  db.prepare(`INSERT INTO orders (id, number, user_id, plan_code, property_id, snapshot, billing, list_paise, discount_paise, base_paise, tax_paise, total_paise, coupon_code, provider)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, `ORD-${day}-${String(next("order")).padStart(5, "0")}`, me, plan.code, property?.id || null, snapshot, JSON.stringify(billing), q.list, q.discount, q.base, q.tax, q.total, q.coupon, how);
   audit(req, "order.created", { entity: "order", entityId: id, meta: { plan: plan.code, total: q.total } });
   if (how === "free") {
     settle(getOrder(id), { id: `free_${id}`, amount: 0, currency: "INR", method: "coupon", status: "captured" });
@@ -160,8 +154,6 @@ export function settle(order, pay) {
     });
     if (bought.audience === "agent" && !audiencesOf(o.user_id).includes("agent")) db.prepare("INSERT OR IGNORE INTO user_roles (user_id, role) VALUES (?, 'agent')").run(o.user_id);
     issueInvoice(o);
-    const partner = o.partner_id && db.prepare("SELECT * FROM partner_applications WHERE id = ? AND status = 'approved'").get(o.partner_id);
-    if (partner?.commission_pct > 0 && o.base_paise > 0) db.prepare("INSERT INTO partner_commissions (id, application_id, order_id, base_paise, pct, amount_paise) VALUES (?, ?, ?, ?, ?, ?)").run(nanoid(), partner.id, o.id, o.base_paise, partner.commission_pct, Math.round((o.base_paise * partner.commission_pct) / 100));
     return "activated";
   })();
   if (result === "activated") {
@@ -295,7 +287,6 @@ export async function refundOrder(order, { amountPaise, reason, reference, actor
         endPromotions(s.id, "cancelled", "Refunded");
         if (s.property_id) refreshFeatured(s.property_id);
       }
-      db.prepare("UPDATE partner_commissions SET status = 'cancelled', updated_at = datetime('now') WHERE order_id = ? AND status <> 'paid'").run(order.id);
     }
   })();
   startWaiting();

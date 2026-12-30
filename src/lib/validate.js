@@ -8,7 +8,6 @@ export const ACCOUNT_TYPES = [
   "broker",
   "agency",
   "developer",
-  "channel_partner",
 ];
 
 // Types that register a business and need company details.

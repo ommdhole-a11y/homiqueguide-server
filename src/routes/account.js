@@ -68,7 +68,7 @@ function welcome(user, method) {
     console.error("Welcome email failed:", e.message)
   );
 }
-const ACCOUNT_TYPE_LABELS = { buyer: "Buyer", tenant: "Tenant", owner: "Owner", agent: "Agent", broker: "Broker", agency: "Agency", developer: "Builder / Developer", channel_partner: "Channel Partner" };
+const ACCOUNT_TYPE_LABELS = { buyer: "Buyer", tenant: "Tenant", owner: "Owner", agent: "Agent", broker: "Broker", agency: "Agency", developer: "Builder / Developer" };
 
 const dashboardUrl = () => (process.env.DASHBOARD_URL || "http://localhost:5174").replace(/\/$/, "");
 const googleConfigured = () =>

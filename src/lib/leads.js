@@ -129,21 +129,6 @@ export function createListingLead({ property, name, email, phone, message, sourc
   return { lead: db.prepare("SELECT * FROM leads WHERE id = ?").get(id), duplicate: false };
 }
 
-// A channel partner registers a buyer for a developer project.
-export function createProjectLead({ project, name, email, phone, message, budget, partnerUserId }) {
-  const id = nanoid();
-  const assignedTo = pickAssignee(project.organization_id, null);
-  db.prepare(
-    `INSERT INTO leads (id, name, email, phone, interest, region, status, message, source, date, project_id,
-       organization_id, assigned_to, partner_user_id, stage, budget, updated_at)
-     VALUES (?, ?, ?, ?, 'buying', 'India', 'New', ?, 'channel_partner', date('now'), ?, ?, ?, ?, 'new', ?, datetime('now'))`
-  ).run(id, name, email || "", phone, message || "", project.id, project.organization_id, assignedTo, partnerUserId, budget || "");
-  addActivity(id, partnerUserId, "created", message || "", { source: "channel_partner", project: project.name });
-  const targets = assignedTo ? [assignedTo] : orgManagers(project.organization_id);
-  for (const t of targets) notify(t, "lead_new", `Partner lead: ${name}`, project.name, `/leads/${id}`);
-  return db.prepare("SELECT * FROM leads WHERE id = ?").get(id);
-}
-
 // Someone using the WhatsApp bot: one lead per person for buying or renting and
 // one for selling, so ten searches are ten lines on one lead, not ten leads.
 export function addWhatsAppLead({ phone, name, interest, message, budget = "" }) {

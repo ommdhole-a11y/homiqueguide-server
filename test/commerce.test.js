@@ -1,5 +1,5 @@
 // Package sales: price, payment, start and end, receipts, refunds, package
-// leads, suggestions, partners and who may see what.
+// leads, suggestions and who may see what.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "crypto";
@@ -465,37 +465,20 @@ test("admin changes a price from the list: checked, recorded, and old orders kee
   await set({ price: 3999, durationDays: 30, active: true });
 });
 
-test("callback and partner: consent, one lead per day, commission only when set", async () => {
+test("callback: consent, one lead per day; the partner programme is gone", async () => {
   const form = { name: "Ravi Kumar", phone: "9811111111", email: "ravi@test.dev", city: "Pune", category: "agent", query: "Call me", consent: true };
   const send = (b) => client().call("POST", "/api/public/india/callback", b);
   assert.equal((await send({ ...form, consent: false })).status, 400);
   assert.equal((await send(form)).status, 201);
   assert.equal((await send(form)).body.duplicate, true);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM leads WHERE source = 'packages_agent'").get().n, 1);
-
-  const partner = await signup("channel_partner");
-  const app = { name: "Neha", phone: partner.phone, email: partner.account.email, city: "Pune", consent: true };
-  assert.equal((await partner.call("POST", "/api/public/india/partner-application", app)).status, 201);
-  assert.equal((await client().call("POST", "/api/public/india/partner-application", app)).status, 409);
-  const id = db.prepare("SELECT id FROM partner_applications").get().id;
-  assert.equal((await admin("POST", `/api/admin/partners/${id}`, { status: "approved" })).status, 200);
-  const code = (await partner.call("GET", "/api/app/partner-programme")).body.data.code;
+  assert.equal((await send({ ...form, category: "partner" })).status, 400);
+  assert.equal((await client().call("POST", "/api/public/india/partner-application", form)).status, 404);
+  assert.equal((await client().call("GET", "/api/public/india/plans")).body.data.some((p) => p.audience === "partner"), false);
+  assert.equal((await admin("GET", "/api/admin/plans")).body.data.some((p) => p.audience === "partner"), false);
   const c = await signup("agent");
-  const via = async (who, plan) => {
-    const o = await who.call("POST", "/api/app/orders", { plan, billing, accept: true, provider: "test" }, {});
-    db.prepare("UPDATE orders SET partner_id = ? WHERE id = ?").run(id, o.body.data.order.id);
-    await who.call("POST", `/api/app/orders/${o.body.data.order.id}/confirm`, { result: "ok" });
-  };
-  await via(c, "agent_starter_plan");
-  assert.equal(db.prepare("SELECT COUNT(*) n FROM partner_commissions").get().n, 0, "no rate, no promise");
-  await admin("POST", `/api/admin/partners/${id}`, { commissionPct: 5 });
-  await via(c, "agent_growth");
-  assert.equal(db.prepare("SELECT amount_paise n FROM partner_commissions").get().n, Math.round(847373 * 0.05));
-  assert.match(code, /^HG/);
-  const { partnerFrom } = await import("../src/lib/commerce.js");
-  const req = { headers: { cookie: `hq_ref=${code}` } };
-  assert.equal(partnerFrom(req, c.account.id), id);
-  assert.equal(partnerFrom(req, partner.account.id), null, "not on your own purchase");
+  assert.equal((await c.call("GET", "/api/app/partner-programme")).status, 404);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM user_roles WHERE role = 'channel_partner'").get().n, 0);
 });
 
 test("broker page: only with a package, only live homes, no phone number", async () => {
@@ -524,7 +507,7 @@ test("broker page: only with a package, only live homes, no phone number", async
 
 test("admin pages need a staff login; figures add up", async () => {
   const c = await signup("agent");
-  for (const u of ["plans", "orders", "subscriptions", "promotions", "coupons", "partners", "partner-commissions", "lead-disputes", "sales"]) {
+  for (const u of ["plans", "orders", "subscriptions", "promotions", "coupons", "lead-disputes", "sales"]) {
     assert.equal((await c.call("GET", "/api/admin/" + u)).status, 401, u);
     assert.equal((await admin("GET", "/api/admin/" + u)).status, 200, u);
   }

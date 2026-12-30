@@ -39,7 +39,7 @@ router.get("/overview", (_req, res) => {
       reraToCheck: count("SELECT COUNT(*) n FROM properties WHERE rera_number <> '' AND rera_check = '' AND status = 'Active' AND region = 'India' AND deleted_at IS NULL"),
       pendingPayments: count("SELECT (SELECT COUNT(*) FROM orders WHERE status = 'checking' OR problem <> '' AND status IN ('paid','partially_refunded','refunded')) + (SELECT COUNT(*) FROM subscriptions WHERE status IN ('pending','refund_due')) n"),
       leadDisputes: count("SELECT COUNT(*) n FROM lead_allocations WHERE status = 'disputed'"),
-      partnerApplications: count("SELECT COUNT(*) n FROM partner_applications WHERE status IN ('submitted','under_review')"),
+      unreadMail: count("SELECT COUNT(*) n FROM mail_messages WHERE direction = 'in' AND read_at IS NULL AND done_at IS NULL"),
       organizations: count("SELECT COUNT(*) n FROM organizations WHERE deleted_at IS NULL"),
       leadsWeek: count("SELECT COUNT(*) n FROM leads WHERE created_at >= datetime('now','-7 days') AND deleted_at IS NULL"),
     },

@@ -5,8 +5,8 @@ import { nanoid } from "nanoid";
 import db from "../db.js";
 import { notify } from "./notify.js";
 
-export const AUDIENCES = ["owner", "agent", "developer", "partner"];
-export const SELLER_ROLES = { owner: ["owner"], agent: ["agent", "broker", "agency"], developer: ["developer"], partner: ["channel_partner"] };
+export const AUDIENCES = ["owner", "agent", "developer"];
+export const SELLER_ROLES = { owner: ["owner"], agent: ["agent", "broker", "agency"], developer: ["developer"] };
 export const rolesFor = (userId) => db.prepare("SELECT role FROM user_roles WHERE user_id = ?").all(userId).map((r) => r.role);
 export const audiencesOf = (userId) => {
   const r = rolesFor(userId);

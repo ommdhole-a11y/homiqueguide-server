@@ -1,6 +1,6 @@
 // End-to-end tests for Phases 2-9: organizations, listings and moderation,
 // lead ownership (IDOR), CRM, visits and follow-ups, developer and channel
-// partner flows, notifications, analytics and admin tools.
+// notifications, analytics and admin tools.
 
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -412,61 +412,28 @@ test("deal and brokerage are tracked for the agency", async () => {
 
 // ---------------------------------------------------------------- Phase 8
 
-test("developer, channel partner, booking and commission", async () => {
+test("developer: project, units, booking; no partner routes left", async () => {
   const dev = await signup("developer", { company: "Skyline" });
   const orgId = dev.account.organizations[0].id;
-  const partner = await signup("channel_partner");
-  const stranger = await signup("channel_partner");
-  const buyer = await signup("buyer");
-
-  const proj = await dev.call("POST", `/api/app/organizations/${orgId}/projects`, {
-    name: "Skyline Heights",
-    city: "Pune",
-    priceFrom: 6000000,
-    priceTo: 12000000,
-    partnerCommissionPct: 2,
-  });
+  const stranger = await signup("agent");
+  const proj = await dev.call("POST", `/api/app/organizations/${orgId}/projects`, { name: "Skyline Heights", city: "Pune", priceFrom: 6000000, priceTo: 12000000 });
   assert.equal(proj.status, 201);
   const projectId = proj.body.data.id;
-  const units = await dev.call("POST", `/api/app/projects/${projectId}/units/bulk`, { tower: "A", fromFloor: 1, toFloor: 3, unitsPerFloor: 2, bhk: 2, carpetArea: 900, price: 7000000 });
-  assert.equal(units.body.data.added, 6);
-
-  assert.equal((await dev.call("POST", `/api/app/organizations/${orgId}/partners`, { identifier: buyer.account.email })).status, 404, "only partner accounts");
-  assert.equal((await dev.call("POST", `/api/app/organizations/${orgId}/partners`, { identifier: partner.account.email })).status, 201);
-
-  const devs = await partner.call("GET", "/api/app/partner/developers");
-  assert.equal(devs.body.data[0].projects[0].id, projectId);
-
-  assert.equal((await stranger.call("POST", "/api/app/partner/leads", { projectId, name: "Kiran", phone: "9866600001" })).status, 400);
-  const reg = await partner.call("POST", "/api/app/partner/leads", { projectId, name: "Kiran", phone: "9866600001" });
-  assert.equal(reg.status, 201);
-  assert.equal((await partner.call("POST", "/api/app/partner/leads", { projectId, name: "Kiran", phone: "9866600001" })).status, 409, "first registration wins");
-
-  const devLeads = (await dev.call("GET", "/api/app/leads")).body;
-  assert.equal(devLeads.total, 1);
-  assert.equal(devLeads.data[0].fromPartner, true);
-
-  const unitList = (await dev.call("GET", `/api/app/projects/${projectId}/units`)).body.data;
-  const book = await dev.call("POST", `/api/app/projects/${projectId}/bookings`, { unitId: unitList[0].id, leadId: reg.body.data.id, amount: 7000000 });
-  assert.equal(book.status, 201);
-  assert.equal((await dev.call("POST", `/api/app/projects/${projectId}/bookings`, { unitId: unitList[0].id, buyerName: "X", amount: 1 })).status, 409, "unit already booked");
-
-  const comm = await partner.call("GET", "/api/app/partner/commissions");
-  assert.equal(comm.body.data.commissions.length, 1);
-  assert.equal(comm.body.data.commissions[0].amount, 140000);
-  assert.equal(comm.body.data.totals.pending, 140000);
-
-  const devComm = (await dev.call("GET", `/api/app/organizations/${orgId}/commissions`)).body.data;
-  assert.equal((await dev.call("PATCH", `/api/app/organizations/${orgId}/commissions/${devComm[0].id}`, { status: "paid" })).status, 200);
-  assert.equal((await partner.call("GET", "/api/app/partner/commissions")).body.data.totals.paid, 140000);
-
-  // The partner cannot open the developer's projects or units directly.
-  assert.equal((await partner.call("GET", `/api/app/projects/${projectId}/units`)).status, 404);
-  assert.equal((await partner.call("GET", `/api/app/leads/${reg.body.data.id}`)).status, 200, "partner sees the lead they registered");
-
+  assert.equal((await dev.call("PUT", `/api/app/projects/${projectId}`, { ...proj.body.data, name: "Skyline Heights", city: "Pune" })).status, 200);
+  assert.equal((await dev.call("POST", `/api/app/projects/${projectId}/units/bulk`, { tower: "A", fromFloor: 1, toFloor: 3, unitsPerFloor: 2, bhk: 2, carpetArea: 900, price: 7000000 })).body.data.added, 6);
+  const units = (await dev.call("GET", `/api/app/projects/${projectId}/units`)).body.data;
+  const unitList = units.units || units;
+  const book = { unitId: unitList[0].id, buyerName: "Kiran", amount: 7000000 };
+  const bk = await dev.call("POST", `/api/app/projects/${projectId}/bookings`, book);
+  assert.equal(bk.status, 201);
+  assert.equal((await dev.call("POST", `/api/app/projects/${projectId}/bookings`, book)).status, 409, "unit already booked");
+  assert.equal((await dev.call("GET", `/api/app/projects/${projectId}/bookings`)).body.data.length, 1);
+  assert.equal((await stranger.call("GET", `/api/app/projects/${projectId}/units`)).status, 404);
   const ov = (await dev.call("GET", "/api/app/analytics/overview")).body.data;
   assert.equal(ov.developer.projects, 1);
   assert.equal(ov.developer.bookings.n, 1);
+  assert.equal((await dev.call("POST", `/api/app/bookings/${bk.body.data.id}/cancel`)).status, 200);
+  for (const u of [`organizations/${orgId}/partners`, `organizations/${orgId}/commissions`, "partner/developers", "partner/leads"]) assert.equal((await dev.call("GET", "/api/app/" + u)).status, 404, u);
 });
 
 // ---------------------------------------------------------------- Phase 6 + 9

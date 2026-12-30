@@ -8,12 +8,11 @@ India only. The UK and US sites have none of this.
 | --- | --- |
 | Advertise page, packages, compare, how it works, FAQs, refund policy | homiqueguide.com `/advertise-with-us`, `/packages`, `/packages/<category>`, `/packages/compare`, `/how-it-works`, `/faqs`, `/refund-policy` |
 | A broker's own page | homiqueguide.com `/dealers/<name>` (hidden from Google while it has no live listing) |
-| Choose, pay, orders, receipts, partner programme | Dashboard `/packages`, `/checkout`, `/orders`, `/orders/<id>`, `/partner-programme` |
+| Choose, pay, orders, receipts | Dashboard `/packages`, `/checkout`, `/orders`, `/orders/<id>` |
 | Orders, refunds, package leads, prices, coupons, sales settings, figures | Admin `/packages` |
-| Partner applications and commission | Admin `/partner-programme` |
 
 Server code: `src/lib/plans.js` (prices, sales checks), `payments.js` (payment companies), `commerce.js`
-(orders, starting packages, leads, refunds), `invoicePdf.js`, `recommend.js`, `partners.js`, and the routes
+(orders, starting packages, leads, refunds), `invoicePdf.js`, `recommend.js`, and the routes
 `routes/app/commerce.js`, `routes/adminCommerce.js`, `routes/publicCommerce.js`. Tables: migration 019 in
 `migrations3.js`. Money is stored in whole paise.
 
@@ -57,7 +56,7 @@ Admin > Orders > Needs attention.
 
 Staff give leads from Admin > Active packages and leads. A lead goes to one broker only, and is skipped when it is a
 repeat, already taken or over the package limit. After the end date, only leads missing from the minimum can be given. The staff member must confirm the person agreed to be contacted by
-a partner broker. **The contact form says details are used only to answer the person, so call them first**, or change
+a broker. **The contact form says details are used only to answer the person, so call them first**, or change
 the form and the privacy policy before relying on it. Brokers can report a wrong lead within the days set in the lead
 rules; an accepted report does not count towards the package.
 

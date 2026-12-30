@@ -1,5 +1,5 @@
 // Dashboard: packages, checkout, orders, receipts, the package suggestion
-// after a listing, package leads, the broker page and the partner programme.
+// after a listing, package leads and the broker page.
 import { Router } from "express";
 import { nanoid } from "nanoid";
 import db from "../../db.js";
@@ -13,7 +13,6 @@ import { invoicePdf } from "../../lib/invoicePdf.js";
 import { getConfig } from "../../lib/config.js";
 import { openedPackage } from "../../lib/waCampaign.js";
 import { placeSlug } from "../../lib/geo.js";
-import { applicationFor, mapApplication } from "../../lib/partners.js";
 import { fail, notFound, str } from "./helpers.js";
 
 const router = Router();
@@ -188,21 +187,6 @@ router.post("/leads/:id/report", (req, res) => {
   db.prepare("UPDATE lead_allocations SET status = 'disputed', reason = ? WHERE lead_id = ?").run(reason, a.lead_id);
   audit(req, "package_lead.reported", { entity: "lead", entityId: a.lead_id, meta: { reason } });
   res.json({ success: true });
-});
-
-// ------------------------------------------------ partner programme
-
-router.get("/partner-programme", (req, res) => {
-  const a = applicationFor(req.account);
-  if (!a) return res.json({ data: null });
-  const rows = db.prepare("SELECT c.*, o.number FROM partner_commissions c JOIN orders o ON o.id = c.order_id WHERE c.application_id = ? ORDER BY c.created_at DESC LIMIT 200").all(a.id);
-  const leads = a.code ? db.prepare("SELECT name, interest, stage, created_at FROM leads WHERE partner_ref = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200").all(a.code) : [];
-  res.json({ data: {
-    ...mapApplication(a),
-    // The partner sees progress, not the person's phone or email.
-    referrals: leads.map((l) => ({ name: `${l.name.split(" ")[0]} ${(l.name.split(" ")[1] || "").slice(0, 1)}`.trim(), stage: l.stage, createdAt: l.created_at })),
-    commissions: rows.map((c) => ({ id: c.id, order: c.number, base: c.base_paise / 100, pct: c.pct, amount: c.amount_paise / 100, status: c.status, reference: c.reference, createdAt: c.created_at })),
-  } });
 });
 
 export default router;

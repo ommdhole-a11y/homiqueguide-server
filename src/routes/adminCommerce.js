@@ -1,5 +1,5 @@
 // Admin: packages, orders, refunds, package leads, promotions, coupons,
-// partners and sales figures. Mounted at /api/admin. Every change is audited.
+// and sales figures. Mounted at /api/admin. Every change is audited.
 import { Router } from "express";
 import db from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -11,9 +11,6 @@ import { OrderError, getOrder, mapOrder, refundOrder, salesBlockers, settleUpi }
 import { PROVIDERS } from "../lib/payments.js";
 import { invoicePdf } from "../lib/invoicePdf.js";
 import { addActivity } from "../lib/leads.js";
-import { givePartnerRole, newPartnerCode } from "../lib/partners.js";
-import { DASH } from "../lib/whatsapp.js";
-import { sendEmail } from "../services/email.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -31,7 +28,7 @@ const planState = (p) => ({ price: p.price_paise === null ? null : p.price_paise
 const changesOf = (code) => planHistory.all(code).map((r) => ({ at: r.at, by: r.by || "", ...JSON.parse(r.meta) }))
   .filter((c) => c.before && c.after && JSON.stringify(c.before) !== JSON.stringify(c.after)).slice(0, 10).map(({ at, by, before, after }) => ({ at, by, before, after }));
 router.get("/plans", (_req, res) => res.json({
-  data: db.prepare("SELECT * FROM plans ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), blockers: p.price_paise > 0 ? salesBlockers(p) : [], history: changesOf(p.code) })),
+  data: db.prepare("SELECT * FROM plans WHERE audience <> 'partner' ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), blockers: p.price_paise > 0 ? salesBlockers(p) : [], history: changesOf(p.code) })),
   providers: Object.keys(PROVIDERS).map((k) => ({ key: k, ready: PROVIDERS[k].ready() })),
 }));
 const FLAGS = ["ai_lead_score", "crm_export", "project_qa", "landing_page"];
@@ -60,7 +57,7 @@ router.put("/plans/:code", (req, res) => {
   const days = Number(b.durationDays);
   const name = clip(b.name, 60);
   const gst = b.gstRate === undefined || b.gstRate === "" ? 18 : Number(b.gstRate);
-  if (!name || !AUDIENCES.includes(b.audience)) return bad(res, "Enter a name and who it is for (owner, agent, developer or partner).");
+  if (!name || !AUDIENCES.includes(b.audience)) return bad(res, "Enter a name and who it is for (owner, agent or developer).");
   if (price !== null && !(price >= 0 && price <= 1e7)) return bad(res, "Enter a valid price, or leave it empty for “Contact us”.");
   if (!Number.isInteger(days) || days < 1 || days > 730) return bad(res, "Duration must be 1 to 730 days.");
   if (!(gst >= 0 && gst <= 28)) return bad(res, "GST must be 0 to 28 percent.");
@@ -165,7 +162,7 @@ router.post("/subscriptions/:id/leads", (req, res) => {
   const cap = running ? s.lead_max : s.lead_min;
   if (!running && !(["active", "expired"].includes(s.status) && leadsDelivered(s.id) < s.lead_min)) return bad(res, "This package is not running.", 409);
   // Contact details may go to a broker only when the person said yes to that.
-  if (req.body?.consent !== true) return bad(res, "Confirm that these people agreed to be contacted by a partner broker.");
+  if (req.body?.consent !== true) return bad(res, "Confirm that these people agreed to be contacted by a broker.");
   const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))].slice(0, 200);
   const { duplicateDays } = getConfig("lead_rules");
   const skipped = [];
@@ -237,48 +234,6 @@ router.put("/coupons/:code", (req, res) => {
     .run({ code, kind: b.kind, value: b.kind === "flat" ? paise(value) : value, plans: JSON.stringify(plans), max: int(b.maxUses, 100000) || null, per: int(b.perUser, 100) || 1, ends: ends ? new Date(ends).toISOString() : null, active: b.active === false ? 0 : 1 });
   audit(req, "coupon.saved", { entity: "coupon", entityId: code, meta: { kind: b.kind, value } });
   res.json({ data: mapCoupon(db.prepare("SELECT * FROM coupons WHERE code = ?").get(code)) });
-});
-
-// ------------------------------------------------ partner programme
-
-router.get("/partners", (_req, res) => res.json({ data: db.prepare("SELECT a.*, (SELECT COUNT(*) FROM leads l WHERE l.partner_ref = a.code AND a.code IS NOT NULL) AS referrals, (SELECT COUNT(*) FROM orders o WHERE o.partner_id = a.id AND o.paid_at IS NOT NULL) AS sales FROM partner_applications a ORDER BY a.status IN ('submitted','under_review') DESC, a.created_at DESC LIMIT 300").all() }));
-router.post("/partners/:id", (req, res) => {
-  const a = db.prepare("SELECT * FROM partner_applications WHERE id = ?").get(req.params.id);
-  if (!a) return bad(res, "Application not found.", 404);
-  const b = req.body || {};
-  const to = b.status || a.status;
-  const note = clip(b.note, 500);
-  const allowed = { submitted: ["under_review", "approved", "rejected"], under_review: ["approved", "rejected"], approved: ["suspended"], suspended: ["approved"], rejected: ["under_review"] };
-  if (to !== a.status && !allowed[a.status].includes(to)) return bad(res, "This change does not fit the current status.", 409);
-  if (["rejected", "suspended"].includes(to) && to !== a.status && note.length < 5) return bad(res, "Write a reason.");
-  const pct = b.commissionPct === undefined ? a.commission_pct : b.commissionPct === null || b.commissionPct === "" ? null : Number(b.commissionPct);
-  if (pct !== null && !(pct >= 0 && pct <= 50)) return bad(res, "Commission must be 0 to 50 percent.");
-  const code = a.code || (to === "approved" ? newPartnerCode() : null);
-  db.prepare("UPDATE partner_applications SET status = ?, note = ?, commission_pct = ?, code = ?, reviewed_by = ?, updated_at = datetime('now') WHERE id = ?").run(to, note || a.note, pct, code, req.user.id, a.id);
-  if (to !== a.status) {
-    const title = { approved: "You are now a HomiqueGuide partner", rejected: "Your partner application was not approved", suspended: "Your partner access is paused", under_review: "Your partner application is under review" }[to];
-    if (to === "approved" && a.user_id) givePartnerRole(a.user_id);
-    if (a.user_id) notify(a.user_id, "partner", title, note, "/partner-programme");
-    else {
-      const text = `Hi ${a.name},\n\n${title}.${note ? `\n${note}` : ""}\n\nSign in or create an account with this email address to see your partner page: ${DASH()}/partner-programme`;
-      sendEmail({ to: a.email, subject: `${title} | HomiqueGuide`, text }).catch((e) => console.error("Partner email failed:", e.message));
-    }
-  }
-  audit(req, `partner.${to}`, { entity: "partner", entityId: a.id, meta: { note, commissionPct: pct, before: a.commission_pct } });
-  res.json({ success: true });
-});
-router.get("/partner-commissions", (_req, res) => res.json({ data: db.prepare("SELECT c.*, a.name, a.phone, o.number FROM partner_commissions c JOIN partner_applications a ON a.id = c.application_id JOIN orders o ON o.id = c.order_id ORDER BY c.status = 'pending' DESC, c.status = 'approved' DESC, c.created_at DESC LIMIT 300").all() }));
-router.post("/partner-commissions/:id", (req, res) => {
-  const c = db.prepare("SELECT c.*, a.user_id FROM partner_commissions c JOIN partner_applications a ON a.id = c.application_id WHERE c.id = ?").get(req.params.id);
-  const to = req.body?.status;
-  const reference = clip(req.body?.reference, 60);
-  if (!c) return bad(res, "Commission not found.", 404);
-  if (!({ pending: ["approved", "cancelled"], approved: ["paid", "cancelled"] }[c.status] || []).includes(to)) return bad(res, "This change does not fit the current status.", 409);
-  if (to === "paid" && reference.length < 6) return bad(res, "Enter the bank reference of the payout.");
-  db.prepare("UPDATE partner_commissions SET status = ?, reference = ?, updated_at = datetime('now') WHERE id = ?").run(to, reference, c.id);
-  if (c.user_id) notify(c.user_id, "partner", `Commission ${to}`, `₹${(c.amount_paise / 100).toLocaleString("en-IN")}`, "/partner-programme");
-  audit(req, `partner_commission.${to}`, { entity: "commission", entityId: c.id, meta: { reference } });
-  res.json({ success: true });
 });
 
 // ------------------------------------------------ figures

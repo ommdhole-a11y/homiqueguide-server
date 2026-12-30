@@ -90,12 +90,6 @@ router.get("/analytics/overview", (req, res) => {
     };
   }
 
-  const partner = {
-    leads: db.prepare("SELECT COUNT(*) n FROM leads WHERE partner_user_id = ? AND deleted_at IS NULL").get(me).n,
-    bookings: db.prepare("SELECT COUNT(*) n FROM bookings WHERE partner_user_id = ? AND status='booked'").get(me).n,
-    commissions: db.prepare("SELECT status, IFNULL(SUM(amount),0) amount FROM commissions WHERE partner_user_id = ? GROUP BY status").all(me),
-  };
-
   const keys = dayKeys(days);
   const viewMap = Object.fromEntries(viewsInRange.map((r) => [r.day, r.n]));
   const leadMap = Object.fromEntries(leadsPerDay.map((r) => [r.day, r.n]));
@@ -117,7 +111,6 @@ router.get("/analytics/overview", (req, res) => {
       buyer,
       developer,
       page: ownPage(me),
-      partner,
     },
   });
 });

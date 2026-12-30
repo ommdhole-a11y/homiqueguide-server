@@ -204,4 +204,28 @@ export const COMMERCE_MIGRATIONS = (addColumn) => [
       db.exec("CREATE INDEX idx_leads_builder ON leads (builder_id) WHERE builder_id IS NOT NULL");
     },
   },
+  {
+    // Company mail in the admin panel; the partner programme is gone. Its old
+    // tables stay, so nothing already recorded is lost.
+    id: "023_mail_and_no_partners",
+    up(db) {
+      db.exec(`
+        CREATE TABLE mail_messages (
+          id TEXT PRIMARY KEY, box TEXT NOT NULL, direction TEXT NOT NULL CHECK (direction IN ('in','out')), thread TEXT NOT NULL,
+          uid INTEGER, uid_validity TEXT, message_id TEXT NOT NULL UNIQUE, from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '', to_text TEXT NOT NULL DEFAULT '',
+          subject TEXT NOT NULL DEFAULT '', body_text TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', hidden_images INTEGER NOT NULL DEFAULT 0, attachments TEXT NOT NULL DEFAULT '[]',
+          read_at TEXT, done_at TEXT, by_user TEXT REFERENCES users(id) ON DELETE SET NULL, sent_as TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_mail_box ON mail_messages (box, direction, created_at);
+        CREATE INDEX idx_mail_thread ON mail_messages (thread);
+        CREATE TABLE mail_access (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, box TEXT NOT NULL, can_reply INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, box));
+        CREATE TABLE mail_log (id INTEGER PRIMARY KEY, to_email TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')));
+        CREATE INDEX idx_mail_log_time ON mail_log (created_at);
+      `);
+      db.prepare("UPDATE plans SET active = 0 WHERE audience = 'partner'").run();
+      // Someone who was only a channel partner stays a member, as an agent.
+      db.prepare("INSERT OR IGNORE INTO user_roles (user_id, role) SELECT user_id, 'agent' FROM user_roles GROUP BY user_id HAVING COUNT(*) = 1 AND MAX(role) = 'channel_partner'").run();
+      db.prepare("DELETE FROM user_roles WHERE role = 'channel_partner'").run();
+    },
+  },
 ];

@@ -2,7 +2,7 @@ import { Router } from "express";
 import jwt from "jsonwebtoken";
 import db from "../db.js";
 import { mapUser } from "../mappers.js";
-import { requireAuth, passwordMark, STAFF_ROLES } from "../middleware/auth.js";
+import { requirePanel, passwordMark, setupUser, PANEL_ROLES } from "../middleware/auth.js";
 import { rateLimit, audit } from "../lib/security.js";
 import { checkPassword, hashPassword, upgradeHash } from "../lib/passwords.js";
 import { passwordProblem } from "../lib/validate.js";
@@ -25,7 +25,7 @@ router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 *
   const ok =
     user &&
     user.password_hash &&
-    STAFF_ROLES.includes(user.role) &&
+    PANEL_ROLES.includes(user.role) &&
     user.status === 'active' &&
     !user.deleted_at &&
     (await checkPassword(password, user.password_hash));
@@ -35,6 +35,7 @@ router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 *
   }
 
   await upgradeHash(db, user, password);
+  db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(user.id);
   audit(req, "admin.login", { actorId: user.id });
   const token = makeToken(byId(user.id)); // read again: the stored hash may just have been upgraded
 
@@ -44,12 +45,12 @@ router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 *
   });
 });
 
-router.get("/me", requireAuth, (req, res) => {
+router.get("/me", requirePanel, (req, res) => {
   res.json({ user: req.user });
 });
 
 // Staff change their own password. Other devices are signed out; this one gets a new token.
-router.post("/password", requireAuth, rateLimit({ name: "admin-password", limit: 10, windowMs: 15 * 60_000 }), async (req, res) => {
+router.post("/password", requirePanel, rateLimit({ name: "admin-password", limit: 10, windowMs: 15 * 60_000 }), async (req, res) => {
   const current = String(req.body?.currentPassword || "");
   const next = String(req.body?.newPassword || "");
   const user = byId(req.user.id);
@@ -65,6 +66,20 @@ router.post("/password", requireAuth, rateLimit({ name: "admin-password", limit:
   db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(await hashPassword(next), user.id);
   audit(req, "admin.password_changed", { actorId: user.id });
   res.json({ token: makeToken(byId(user.id)) });
+});
+
+// Someone given mail access chooses their password from the emailed link.
+router.post("/setup", rateLimit({ name: "staff-setup", limit: 10, windowMs: 15 * 60_000 }), async (req, res) => {
+  const user = setupUser(req.body?.token);
+  if (!user) return res.status(400).json({ error: "This link was used already or has expired. Ask the admin for a new one." });
+  const next = String(req.body?.password || "");
+  const problem = next.length < 10 ? "Use at least 10 characters." : passwordProblem(next);
+  if (problem) return res.status(400).json({ error: problem, fields: { password: problem } });
+  // Only if nobody used the link in the meantime.
+  const done = db.prepare("UPDATE users SET password_hash = ?, email_verified = 1, updated_at = datetime('now') WHERE id = ? AND password_hash = ?").run(await hashPassword(next), user.id, user.password_hash);
+  if (!done.changes) return res.status(400).json({ error: "This link was used already." });
+  audit(req, "mail_staff.password_set", { actorId: user.id });
+  res.json({ data: { email: user.email } });
 });
 
 export default router;

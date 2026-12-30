@@ -33,7 +33,7 @@ Base path: `/api/account`. Used by the dashboard at my.homiqueguide.com.
 | GET | `/google/start?type=&remember=1` | – | Redirects to Google (state + nonce in a signed cookie) |
 | GET | `/google/callback` | – | Verifies state, nonce, issuer, audience, expiry and email_verified, then redirects to `DASHBOARD_URL/auth/google` |
 
-Account types: `buyer, tenant, owner, agent, broker, agency, developer, channel_partner`. Agency and developer accounts require `company.name`.
+Account types: `buyer, tenant, owner, agent, broker, agency, developer`. Agency and developer accounts require `company.name`.
 
 ## Environment variables
 

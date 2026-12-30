@@ -74,7 +74,7 @@ export function setConfig(key, value) {
   }
   if (key === "recommend") {
     const codes = new Set(db.prepare("SELECT code FROM plans").all().map((p) => p.code));
-    if (!Array.isArray(value) || value.length > 60 || !value.every((r) => ["owner", "agent", "developer", "partner"].includes(r?.audience) && codes.has(r.plan))) return "Every row needs an audience and an existing package code.";
+    if (!Array.isArray(value) || value.length > 60 || !value.every((r) => ["owner", "agent", "developer"].includes(r?.audience) && codes.has(r.plan))) return "Every row needs an audience and an existing package code.";
   }
   if (key === "stamp_duty") {
     const ok = Array.isArray(value?.regions) && value.regions.length && value.regions.every((r) => r?.code && r.label && Array.isArray(r.cities) && pct(r.registration) && (Array.isArray(r.slabs) ? r.slabs.length && r.slabs.every((s) => Array.isArray(s) && pct(s[1])) : pct(r.male) && pct(r.female)));
