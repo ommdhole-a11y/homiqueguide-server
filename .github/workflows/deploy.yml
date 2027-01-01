@@ -1,17 +1,35 @@
 name: Deploy to VPS
 
-# Every push to main is built and released on the VPS.
+# Every push to main is checked, then built and released on the VPS.
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: deploy-api
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 jobs:
+  # Nothing is released unless this passes. It also runs on every pull request.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: deploy-api
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

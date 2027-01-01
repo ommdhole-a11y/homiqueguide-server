@@ -7,7 +7,7 @@
     "dev": "node src/index.js",
     "start": "node src/index.js",
     "seed": "node src/seed.js",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --import ./test/helpers/noDns.mjs --test \"test/*.test.js\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",
