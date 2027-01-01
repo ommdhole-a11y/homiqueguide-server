@@ -27,6 +27,7 @@ before(async () => {
   add.run("a1", "admin@test.dev", bcrypt.hashSync("AdminPass1", 4));
   add.run("a2", "default@test.dev", bcrypt.hashSync("admin123", 4));
   server = createApp().listen(0);
+  server.keepAliveTimeout = 120_000; // the seeding test blocks this process longer than the usual 5 seconds
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${server.address().port}`;
   token = (await call("POST", "/api/auth/login", { email: "admin@test.dev", password: "AdminPass1" }, null)).body.token;

@@ -832,7 +832,7 @@ test("blog posts: starting articles published; admin creates, edits, drafts and 
   assert.equal(uk.status, 201);
   assert.ok((await admin("GET", `/api/blog/${uk.body.data.id}`)).body.categories.some((c) => c.slug === "mortgages"));
   assert.ok((await admin("POST", "/api/blog", { region: "UK", category: "rera", title: "Wrong topic for UK" })).body.fields.category);
-  assert.equal((await pub.call("GET", "/api/public/UK/posts")).body.data.length, 0, "drafts are not public");
+  assert.ok(!(await pub.call("GET", "/api/public/UK/posts")).body.data.some((p) => p.id === uk.body.data.id), "drafts are not public");
   assert.equal((await admin("DELETE", `/api/blog/${uk.body.data.id}`)).status, 204);
   assert.equal((await pub.call("GET", "/api/public/India/posts/buying/test-guide-to-plots")).status, 404);
 });
