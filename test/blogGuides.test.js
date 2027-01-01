@@ -9,6 +9,7 @@ process.env.JWT_SECRET ||= "test-secret-for-blog-guides-only-000000";
 const { default: db } = await import("../src/db.js");
 const { publicPostList, cleanHtml } = await import("../src/routes/blog.js");
 const { SITE_GUIDES } = await import("../src/seed/siteGuides.js");
+const { BLOG_BATCH_1 } = await import("../src/seed/blogBatch1.js");
 const { withoutSourceLinks } = await import("../src/lib/sourceLinks.js");
 
 test("UK and US guides are in the database, complete and published", () => {
@@ -20,12 +21,28 @@ test("UK and US guides are in the database, complete and published", () => {
       assert.ok(p, g.slug);
       assert.equal(p.category, g.category);
       assert.equal(p.date, g.date);
+      if (BLOG_BATCH_1.some((b) => b.region === region && b.slug === g.slug)) continue;
       assert.equal(p.updatedAt.slice(0, 10), g.updated);
       assert.equal(p.faqs.length, g.faqs.length);
       const text = (h) => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
       const saved = db.prepare("SELECT content FROM blog_posts WHERE region = ? AND slug = ?").get(region, g.slug).content;
       assert.equal(text(cleanHtml(saved)), text(g.content), `${g.slug}: no words lost`);
     }
+  }
+});
+
+test("rewritten guides keep the blog rules and lose nothing when saved", () => {
+  assert.equal(BLOG_BATCH_1.length, 10);
+  for (const b of BLOG_BATCH_1) {
+    assert.ok(b.metaTitle.length >= 50 && b.metaTitle.length <= 60, b.slug);
+    assert.ok(b.metaDescription.length >= 140 && b.metaDescription.length <= 160, b.slug);
+    const words = [b.title, b.excerpt, b.metaTitle, b.metaDescription, b.content.replace(/<[^>]+>/g, " "), ...b.faqs.flatMap((x) => [x.q, x.a])].join(" ");
+    assert.doesNotMatch(words, /[:\u2014]/, b.slug);
+    const squash = (h) => h.replace(/\s+/g, " ").replace(/&amp;/g, "&");
+    assert.equal(squash(cleanHtml(b.content)), squash(b.content), b.slug);
+    const row = db.prepare("SELECT * FROM blog_posts WHERE region = ? AND slug = ?").get(b.region, b.slug);
+    if (b.region !== "India") assert.ok(row, b.slug);
+    if (row) assert.deepEqual([row.title, row.meta_title, row.meta_description, row.category], [b.title, b.metaTitle, b.metaDescription, b.category]);
   }
 });
 

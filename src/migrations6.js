@@ -1,4 +1,5 @@
 import { SITE_GUIDES } from "./seed/siteGuides.js";
+import { BLOG_BATCH_1 } from "./seed/blogBatch1.js";
 import { withoutSourceLinks } from "./lib/sourceLinks.js";
 
 export const BLOG_MIGRATIONS = [
@@ -25,6 +26,15 @@ export const BLOG_MIGRATIONS = [
         const content = withoutSourceLinks(r.content);
         if (content !== r.content) update.run(content, r.id);
       }
+    },
+  },
+  {
+    // Ten guides rewritten for search (January 2027). URL, cover, author and publish date stay.
+    id: "blog_003_batch_1",
+    up(db) {
+      const update = db.prepare(`UPDATE blog_posts SET title = ?, excerpt = ?, content = ?, meta_title = ?, meta_description = ?, faqs = ?,
+        updated_at = datetime('now') WHERE region = ? AND slug = ?`);
+      for (const p of BLOG_BATCH_1) update.run(p.title, p.excerpt, p.content, p.metaTitle, p.metaDescription, JSON.stringify(p.faqs), p.region, p.slug);
     },
   },
 ];
