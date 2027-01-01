@@ -1,7 +1,10 @@
 import express from "express";
+import fs from "fs";
+import path from "path";
 import cors from "cors";
 import db, { uploadsDir } from "./db.js";
 import { storageDriver, mediaBaseUrl } from "./lib/storage.js";
+import { isOpenFile, signatureOk } from "./lib/privateFiles.js";
 import authRoutes from "./routes/auth.js";
 import accountRoutes from "./routes/account.js";
 import propertyRoutes from "./routes/properties.js";
@@ -95,6 +98,25 @@ export function createApp() {
   app.use("/api/admin", adminSmartRoutes);
   app.use("/api/admin", adminCommerceRoutes);
   app.use("/api/admin", adminRoutes);
+
+  // Papers need a signed link (lib/privateFiles.js). Only files that exist here
+  // are checked, so the redirects to cloud storage below keep working.
+  app.use("/uploads", (req, res, next) => {
+    let name;
+    try {
+      name = path.posix.normalize(decodeURIComponent(req.path)).replace(/^\/+/, "");
+    } catch {
+      return res.status(400).json({ error: "Bad address." });
+    }
+    if (name.includes("/") || !fs.existsSync(path.join(uploadsDir, name))) return next();
+    if (isOpenFile(name)) return next();
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Robots-Tag", "noindex");
+    if (!signatureOk(name, req.query.t)) return res.status(403).json({ error: "This file is private. Open it again from your account." });
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    res.sendFile(name, { root: uploadsDir, cacheControl: false });
+  });
 
   // Uploaded images: file names are random and never reused, so cache hard.
   app.use(

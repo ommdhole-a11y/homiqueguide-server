@@ -27,6 +27,17 @@ export function getUserByPhone(phone) {
   return db.prepare("SELECT * FROM users WHERE phone = ? AND deleted_at IS NULL").get(phone);
 }
 
+// Only an account that proved it owns the number (code or WhatsApp).
+// An account that only typed the number, without proving it.
+export function getUserByTypedPhone(phone) {
+  const user = getUserByPhone(phone);
+  return user && !user.phone_verified ? user : undefined;
+}
+export function getUserByVerifiedPhone(phone) {
+  const user = getUserByPhone(phone);
+  return user?.phone_verified ? user : undefined;
+}
+
 export function rolesOf(userId) {
   return db.prepare("SELECT role FROM user_roles WHERE user_id = ? ORDER BY created_at").all(userId).map((r) => r.role);
 }
@@ -99,6 +110,24 @@ export function createAccount({ name, email, phone, passwordHash, accountType, p
     }
   })();
   return getUserById(id);
+}
+
+// Called when someone proves the account's email is theirs (Google, a code or a
+// link sent there). Until then anybody could have opened the account with that
+// address, so everything the first person could still get in with goes: the
+// password, open sessions, and a phone number that could receive a login code
+// (the number stays on the account but has to be proved again).
+export function claimByEmail(user) {
+  if (user.email_verified) return false;
+  db.transaction(() => {
+    db.prepare(
+      "UPDATE users SET email_verified = 1, password_hash = '', phone_verified = 0, failed_logins = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?"
+    ).run(user.id);
+    db.prepare("UPDATE password_resets SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL").run(user.id);
+    db.prepare("DELETE FROM phone_verifications WHERE user_id = ? AND used_at IS NULL").run(user.id);
+    revokeAllSessions(user.id);
+  })();
+  return true;
 }
 
 // ---------------------------------------------------------------- sessions

@@ -4,6 +4,7 @@ import db from "../db.js";
 import { imageAlt } from "./seo.js";
 import { readApprovals, reraName } from "./approvals.js";
 import { findCity } from "./geo.js";
+import { signedUrl } from "./privateFiles.js";
 
 // sale = resale / ready property, rent, project = a builder's new project.
 export const PURPOSES = ["sale", "rent", "project"];
@@ -129,7 +130,7 @@ export function mapListing(p, { media = true, owner = false } = {}) {
     whatsappPhone: p.whatsapp_phone || "",
     images: images.map(({ url, caption }, index) => ({ url, caption, alt: imageAlt(p, { caption, index }) })),
     floorPlans: m.filter((x) => x.kind === "floor_plan").map(({ url, caption }) => ({ url, caption, alt: imageAlt(p, { caption, kind: "floor_plan" }) })),
-    documents: owner ? m.filter((x) => x.kind === "document").map(({ url, caption }) => ({ url, caption })) : [],
+    documents: owner ? m.filter((x) => x.kind === "document").map(({ url, caption }) => ({ url, caption, viewUrl: signedUrl(url) })) : [],
     listedBy: p.listed_by,
     status: p.status,
     stateName: p.state || findCity(p.city)?.state || "",

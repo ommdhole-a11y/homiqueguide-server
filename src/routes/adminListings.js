@@ -85,7 +85,7 @@ router.put("/:id", (req, res) => {
 router.put("/:id/media", (req, res) => {
   const p = load(req.params.id);
   if (!p) return res.status(404).json({ error: "Listing not found." });
-  const problem = replaceMedia(p.id, req.body?.items);
+  const problem = replaceMedia(p.id, req.body?.items, { staff: true });
   if (problem) return res.status(400).json({ error: problem });
   res.json({ data: view(load(p.id)) });
 });

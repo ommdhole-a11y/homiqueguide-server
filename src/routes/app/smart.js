@@ -19,6 +19,7 @@ import { activeSubs, featuredAllowance, featuredUsed, hasEntitlement, hasOwnProm
 import { optIn, optOut, forget } from "../../lib/waCampaign.js";
 import { mapAccount, revokeAllSessions, clearSessionCookie } from "../../lib/accounts.js";
 import { fail, notFound, str, text, isoOrNull } from "./helpers.js";
+import { mayUseDocument } from "../../lib/privateFiles.js";
 
 const router = Router();
 const live = (id) => db.prepare("SELECT * FROM properties WHERE id = ? AND status = 'Active' AND paused = 0 AND deleted_at IS NULL").get(String(id || ""));
@@ -195,6 +196,7 @@ router.post("/properties/:id/still-available", mine, (req, res) => {
 router.put("/properties/:id/brochure", mine, async (req, res) => {
   if (req.property.purpose !== "project") return fail(res, 400, "Brochures are for new projects.");
   if (!hasEntitlement(req.account.id, "project_qa")) return fail(res, 402, "Brochure Q&A is part of a developer package.");
+  if (!mayUseDocument(String(req.body?.url || ""), { userId: req.account.id, propertyId: req.property.id })) return fail(res, 400, "Upload the brochure as a PDF.");
   try {
     const parts = await loadBrochure(req.property.id, String(req.body?.url || ""));
     if (!parts) return fail(res, 400, "This PDF has no readable text (it may be scanned). Export it again from the design file.");
@@ -211,6 +213,7 @@ router.post("/properties/:id/verify-document", mine, (req, res) => {
   const p = req.property;
   const url = String(req.body?.documentUrl || "");
   if (!/^\/uploads\/[A-Za-z0-9_-]+\.(webp|pdf)$/.test(url)) return fail(res, 400, "Upload the document first.");
+  if (!mayUseDocument(url, { userId: req.account.id, propertyId: p.id })) return fail(res, 400, "Upload the document again.");
   if (req.body?.noAadhaar !== true) return fail(res, 400, "Please confirm that no Aadhaar number is visible in the file.");
   if (db.prepare("SELECT 1 FROM verification_requests WHERE kind = 'property' AND status = 'pending' AND json_extract(details, '$.propertyId') = ?").get(p.id)) return fail(res, 409, "A document is already under review for this listing.");
   const id = nanoid();

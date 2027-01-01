@@ -15,6 +15,7 @@ import { sendIfOpen, SITE, DASH } from "../lib/whatsapp.js";
 import { startWaiting } from "../lib/plans.js";
 import { offerAfterLive } from "../lib/recommend.js";
 import { refreshListing, checkBroker, trustOf } from "../lib/trust/index.js";
+import { signedUrl } from "../lib/privateFiles.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -166,7 +167,7 @@ router.get("/verifications", (req, res) => {
        WHERE v.status = ? ORDER BY v.created_at ${status === "pending" ? "ASC" : "DESC"} LIMIT 300`
     )
     .all(status);
-  res.json({ data: rows.map((r) => ({ ...r, details: JSON.parse(r.details || "{}") })) });
+  res.json({ data: rows.map((r) => ({ ...r, viewUrl: r.document_url ? signedUrl(r.document_url) : "", details: JSON.parse(r.details || "{}") })) });
 });
 
 router.post("/verifications/:id", (req, res) => {

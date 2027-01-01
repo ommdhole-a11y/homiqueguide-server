@@ -12,6 +12,7 @@ import { uploadsDir } from "../../db.js";
 import { saveAsWebp, savePrivateWebp } from "../uploads.js";
 import { findPropertyFor, canEditProperty } from "../../lib/access.js";
 import { listingImageName } from "../../lib/seo.js";
+import { rememberUpload, signedUrl } from "../../lib/privateFiles.js";
 import { rateLimit } from "../../lib/security.js";
 
 const router = Router();
@@ -39,7 +40,8 @@ router.post("/", perAccount, (req, res) => {
         if (req.file.size > 10 * 1024 * 1024) return res.status(400).json({ error: "PDF must be 10 MB or smaller." });
         const name = `${nanoid(20)}.pdf`;
         fs.writeFileSync(path.join(uploadsDir, name), req.file.buffer);
-        return res.status(201).json({ data: { url: `/uploads/${name}`, kind: "pdf", size: req.file.size } });
+        rememberUpload(`/uploads/${name}`, req.account.id);
+        return res.status(201).json({ data: { url: `/uploads/${name}`, viewUrl: signedUrl(`/uploads/${name}`), kind: "pdf", size: req.file.size } });
       }
       let saved;
       if (req.query.use === "listing") {
@@ -48,7 +50,7 @@ router.post("/", perAccount, (req, res) => {
         const named = p && canEditProperty(req.account.id, p) ? listingImageName(p) : {};
         saved = await saveAsWebp(req.file.buffer, { scope: "properties", by: req.account.id, ...named });
       } else {
-        saved = await savePrivateWebp(req.file.buffer);
+        saved = await savePrivateWebp(req.file.buffer, req.account.id);
       }
       res.status(201).json({ data: { ...saved, kind: "image" } });
     } catch {

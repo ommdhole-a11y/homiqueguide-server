@@ -508,3 +508,70 @@ test("email code login works once and hides unknown emails", async () => {
   const quick = await client().call("POST", "/api/account/otp/email/send", { email, purpose: "login" });
   assert.equal(quick.status, 429, "resend is throttled");
 });
+
+// ---------------------------------------------------------------- someone else's email
+
+// Signs in through the real Google callback, with Google's token endpoint faked.
+async function googleLogin(email, sub = `g-${email}`) {
+  Object.assign(process.env, { GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "secret", GOOGLE_REDIRECT_URI: "http://api.test/cb" });
+  const realFetch = globalThis.fetch;
+  const c = client();
+  try {
+    const start = await c.call("GET", "/api/account/google/start");
+    const q = new URL(start.headers.get("location")).searchParams;
+    const cookie = start.headers.getSetCookie().find((x) => x.startsWith("hq_oauth=")).split(";")[0];
+    const claims = { iss: "https://accounts.google.com", aud: "cid", exp: Date.now() / 1000 + 600, nonce: q.get("nonce"), email, email_verified: true, sub, name: "Real Owner" };
+    globalThis.fetch = (url, o) => String(url).startsWith("https://oauth2.googleapis.com/")
+      ? Promise.resolve(new Response(JSON.stringify({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })))
+      : realFetch(url, o);
+    const r = await c.call("GET", `/api/account/google/callback?state=${q.get("state")}&code=abc`, undefined, { Cookie: cookie });
+    assert.match(r.headers.get("location"), /status=ok/);
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const k of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI"]) delete process.env[k];
+  }
+  return c;
+}
+const loginWith = (email, password = "Secret123") => client().call("POST", "/api/account/login", { email, password });
+async function phoneLogin(phone) {
+  const c = client();
+  const sent = await c.call("POST", "/api/account/otp/send", { phone, purpose: "login" });
+  return (await c.call("POST", "/api/account/login/otp", { phone, code: sent.body.devCode || "000000" })).status;
+}
+
+test("an account opened with someone else's email is closed to its opener once the owner signs in", async () => {
+  for (const way of ["google", "code", "link"]) {
+    resetRateLimits();
+    const opener = client();
+    const email = `victim-${way}@test.dev`;
+    const reg = await register(opener, { email, emailTicket: undefined });
+    assert.equal(reg.body.data.emailVerified, false);
+    const phone = reg.body.data.phone;
+
+    let owner = client();
+    if (way === "google") owner = await googleLogin(email);
+    if (way === "code") {
+      const sent = await owner.call("POST", "/api/account/otp/email/send", { email, purpose: "login" });
+      assert.equal((await owner.call("POST", "/api/account/login/email-otp", { email, code: sent.body.devCode })).status, 200);
+    }
+    if (way === "link") {
+      const { hashSecret } = await import("../src/lib/security.js");
+      db.prepare("INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES ('pr-link', ?, ?, ?)").run(reg.body.data.id, hashSecret("tok"), new Date(Date.now() + 60_000).toISOString());
+      assert.equal((await owner.call("POST", "/api/account/password/reset", { token: "tok", password: "Owner12345", confirmPassword: "Owner12345" })).status, 200);
+      assert.equal((await owner.call("POST", "/api/account/login", { email, password: "Owner12345" })).status, 200);
+    }
+    const me = (await owner.call("GET", "/api/account/me")).body.data;
+    assert.deepEqual([me.id, me.emailVerified, me.phoneVerified], [reg.body.data.id, true, false], way);
+    assert.equal((await opener.call("GET", "/api/account/me")).status, 401, `${way}: the opener's session ends`);
+    assert.equal((await loginWith(email)).status, 401, `${way}: the opener's password is gone`);
+    assert.equal(await phoneLogin(phone), 401, `${way}: the opener's phone cannot sign in`);
+  }
+});
+
+test("a confirmed account keeps its password and sessions when Google is added", async () => {
+  const c = client();
+  const email = (await register(c)).body.data.email;
+  await googleLogin(email);
+  assert.equal((await c.call("GET", "/api/account/me")).status, 200);
+  assert.equal((await loginWith(email)).status, 200);
+});

@@ -12,6 +12,7 @@ import { normalizePhone } from "./validate.js";
 import { cleanApprovals } from "./approvals.js";
 import { findCity } from "./geo.js";
 import { refreshListing } from "./trust/index.js";
+import { mayUseDocument, mayShowPublicly } from "./privateFiles.js";
 
 const AMENITY_MAX = 40;
 export const MEDIA_MAX = { image: 30, floor_plan: 10, document: 10 };
@@ -240,13 +241,14 @@ function validMediaUrl(kind, url) {
 
 // Replaces the full media list in the given order (first photo is the cover).
 // Returns an error message, or null when saved.
-export function replaceMedia(propertyId, items, { backToDraft = false } = {}) {
+export function replaceMedia(propertyId, items, { backToDraft = false, userId = null, staff = false } = {}) {
   const counts = { image: 0, floor_plan: 0, document: 0 };
   const clean = [];
   for (const it of Array.isArray(items) ? items : []) {
     const kind = oneOf(it?.kind, ["image", "floor_plan", "document"], null);
     if (!kind || !validMediaUrl(kind, it.url)) return "One of the files is not valid. Upload it again.";
     if (kind === "image" && !it.url.endsWith(".webp")) return "Photos must be images.";
+    if (kind === "document" ? !mayUseDocument(it.url, { userId, staff, propertyId }) : !mayShowPublicly(it.url)) return "One of the files is not valid. Upload it again.";
     if (++counts[kind] > MEDIA_MAX[kind]) return `Too many files of one type (max ${MEDIA_MAX[kind]}).`;
     clean.push({ kind, url: it.url, caption: str(it.caption, 120) });
   }

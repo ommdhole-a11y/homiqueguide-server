@@ -562,6 +562,46 @@ test("WhatsApp bot: a whole property with photos goes to review, with an account
   await step("cancel", /band kar diya/);
 });
 
+test("WhatsApp bot: a number typed on the website but never proved does not join that account", async () => {
+  const jpg = await photo();
+  reply = (u) => (u.endsWith("/777") ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/x", mime_type: "image/jpeg", file_size: 900 })) : u.includes("fbsbx") ? new Response(jpg) : new Response("{}", { status: 200 }));
+  const fill = async (say) => say("#list", "#l:sale", "#lk:flat", "#lb:2", "Baner, Pune", "65 lakh 950 sqft", "#lf:semi", "photo");
+  const count = (id) => db.prepare("SELECT COUNT(*) n FROM properties WHERE owner_user_id = ?").get(id).n;
+  const row = (id) => db.prepare("SELECT phone, phone_verified v FROM users WHERE id = ?").get(id);
+
+  // Not their account: the number is freed and they get one of their own.
+  const other = await signup("owner");
+  db.prepare("UPDATE users SET phone_verified = 0 WHERE id = ?").run(other.account.id);
+  let say = chat("91" + other.phone, "Ravi");
+  let out = await fill(say);
+  assert.deepEqual(idsOf(out.at(-1)), ["lo:yes", "lo:no", "cancel"]);
+  assert.ok(!bodyOf(out.at(-1)).includes(other.account.email), "the address is masked");
+  checkSizes(out);
+  assert.deepEqual(idsOf((await say("haan"))[0]), ["lo:yes", "lo:no", "cancel"]);
+  assert.match(bodyOf((await say("#lo:no"))[0]), /naam aur email/);
+  assert.equal(row(other.account.id).phone, null);
+  assert.match(bodyOf((await say("Ravi Kumar, ravi.wa@test.dev"))[0]), /Confirm dabane/);
+  assert.match(bodyOf((await say("#ok"))[0]), /upload ho gayi/);
+  assert.equal(count(other.account.id), 0);
+
+  // Their account: they prove the number from inside it, then go on.
+  const mine = await signup("owner");
+  db.prepare("UPDATE users SET phone_verified = 0 WHERE id = ?").run(mine.account.id);
+  say = chat("91" + mine.phone, "Sita");
+  await fill(say);
+  out = await say("#lo:yes");
+  checkSizes(out);
+  assert.match(bodyOf(out[0]), /settings\/security/);
+  assert.equal(row(mine.account.id).v, 0);
+  assert.deepEqual(idsOf((await say("#lo:done"))[0]), ["lo:yes", "lo:no", "cancel"], "not proved yet");
+  const { code } = (await mine.call("POST", "/api/app/phone-check")).body.data;
+  await say("VERIFY-" + code);
+  assert.equal(row(mine.account.id).v, 1);
+  assert.match(bodyOf((await say("#lo:done"))[0]), /Confirm dabane/);
+  assert.match(bodyOf((await say("#ok"))[0]), /upload ho gayi/);
+  assert.equal(count(mine.account.id), 1);
+});
+
 test("WhatsApp bot: spelling mistakes, AI reading and wrong photos", async () => {
   const { fixSpelling, parseQuery } = await import("../src/lib/queryParser.js");
   for (const t of ["20 lack 1250sqft", "20 lach ,1250sqft", "20 lac 1250 sq feet", "20lakhs, 1250 sqfit", "20 laakh 1250 square feet", "20 lk 1250 sft"]) {

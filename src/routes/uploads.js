@@ -8,6 +8,7 @@ import db, { uploadsDir } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { PUBLIC_SCOPES, putFile, removeFiles, urlFor, keyFromUrl } from "../lib/storage.js";
 import { listingImageName, seoSlug } from "../lib/seo.js";
+import { rememberUpload, signedUrl } from "../lib/privateFiles.js";
 import { dHash } from "../lib/trust/phash.js";
 
 const router = Router();
@@ -84,12 +85,13 @@ export async function saveAsWebp(input, { scope = "properties", id = nanoid(16),
 
 // Private copy on the API server only (verification papers, listing
 // documents): flat data/uploads/<id>.webp, never sent to public storage.
-export async function savePrivateWebp(input, id = nanoid(16)) {
+export async function savePrivateWebp(input, by, id = nanoid(16)) {
   const main = await toWebp(input, MAX_SIDE);
   const files = [[`${id}.webp`, main.data]];
   for (const w of VARIANT_WIDTHS) files.push([`${id}-${w}.webp`, (await toWebp(main.data, w)).data]);
   for (const [name, data] of files) fs.writeFileSync(path.join(uploadsDir, name), data);
-  return { url: `/uploads/${id}.webp`, width: main.info.width, height: main.info.height, size: main.data.length };
+  rememberUpload(`/uploads/${id}.webp`, by);
+  return { url: `/uploads/${id}.webp`, viewUrl: signedUrl(`/uploads/${id}.webp`), width: main.info.width, height: main.info.height, size: main.data.length };
 }
 
 router.post("/", requireAuth, (req, res) => {
@@ -107,7 +109,8 @@ router.post("/", requireAuth, (req, res) => {
       if (req.file.size > 10 * 1024 * 1024) return res.status(400).json({ error: "PDF must be 10 MB or smaller." });
       const name = `${nanoid(20)}.pdf`;
       fs.writeFileSync(path.join(uploadsDir, name), req.file.buffer);
-      return res.status(201).json({ data: { url: `/uploads/${name}`, kind: "pdf", size: req.file.size } });
+      rememberUpload(`/uploads/${name}`, req.user.id);
+      return res.status(201).json({ data: { url: `/uploads/${name}`, viewUrl: signedUrl(`/uploads/${name}`), kind: "pdf", size: req.file.size } });
     }
     if (!isRasterImage(req.file.buffer)) {
       return res.status(400).json({ error: "Only JPG, PNG, WebP, AVIF or GIF images are allowed." });
@@ -123,7 +126,7 @@ router.post("/", requireAuth, (req, res) => {
         const base = seoSlug(String(req.query.name).slice(0, 200), 60);
         if (base) named = { folder: scope === "banners" ? "home" : "posts", name: `${base}-${nanoid(6).toLowerCase().replace(/[^a-z0-9]/g, "x")}` };
       }
-      const saved = scope === "document" ? await savePrivateWebp(req.file.buffer) : await saveAsWebp(req.file.buffer, { scope, by: req.user.id, ...named });
+      const saved = scope === "document" ? await savePrivateWebp(req.file.buffer, req.user.id) : await saveAsWebp(req.file.buffer, { scope, by: req.user.id, ...named });
       res.status(201).json({ data: { ...saved, kind: "image", originalSize: req.file.size } });
     } catch {
       res.status(400).json({ error: "This image could not be processed. Please try another file." });

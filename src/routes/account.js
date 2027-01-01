@@ -35,6 +35,8 @@ import {
   getUserById,
   getUserByEmail,
   getUserByPhone,
+  getUserByVerifiedPhone,
+  claimByEmail,
   createAccount,
   createSession,
   clearSessionCookie,
@@ -54,6 +56,7 @@ import { optIn, optedIn, forget, welcomeWhatsApp } from "../lib/waCampaign.js";
 import { smsConfigured, smsIsDevMode, sendOtpSms } from "../services/sms.js";
 import { emailAddressProblem } from "../lib/emailAddress.js";
 import { emailConfigured, emailIsDevMode, sendPasswordResetEmail, sendWelcomeEmail, sendOtpEmail } from "../services/email.js";
+import { mayShowPublicly } from "../lib/privateFiles.js";
 
 const router = Router();
 router.use(requireClientHeader);
@@ -73,6 +76,17 @@ const ACCOUNT_TYPE_LABELS = { buyer: "Buyer", tenant: "Tenant", owner: "Owner", 
 const dashboardUrl = () => (process.env.DASHBOARD_URL || "http://localhost:5174").replace(/\/$/, "");
 const googleConfigured = () =>
   Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI);
+
+// Proof of the email: an account nobody had confirmed yet is cleared of its first
+// opener's password, sessions and phone proof (lib/accounts.js).
+function claim(req, user) {
+  // The person who opened it, still signed in here, keeps everything.
+  if (req.account?.id === user.id) return void db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(user.id);
+  if (!claimByEmail(user)) return;
+  // Alerts would go on to the first opener's number. Accounts made in our WhatsApp chat keep them.
+  if (user.phone && user.password_hash) forget(user.phone);
+  audit(req, "account.claimed_by_email", { actorId: user.id });
+}
 
 const fail = (res, status, error, extra = {}) => res.status(status).json({ error, ...extra });
 
@@ -111,7 +125,8 @@ router.post("/otp/send", limitOtp, async (req, res) => {
   if (!phone) return fail(res, 400, "Enter a valid mobile number.");
   if (!smsConfigured()) return fail(res, 503, "SMS verification is not available yet.");
 
-  const existing = getUserByPhone(phone);
+  // A number typed at signup but never proved cannot open the account by SMS.
+  const existing = purpose === "signup" ? getUserByPhone(phone) : getUserByVerifiedPhone(phone);
   if (purpose === "signup" && existing) {
     return fail(res, 409, "This mobile number is already registered. Log in or reset your password.");
   }
@@ -209,7 +224,7 @@ router.post("/login/email-otp", limitAuth, (req, res) => {
   if (user.status !== "active") return fail(res, 403, "This account is not active. Contact support.");
 
   // Receiving the code proves the email belongs to the user.
-  if (!user.email_verified) db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(user.id);
+  claim(req, user);
   createSession(req, res, user.id, Boolean(req.body?.remember));
   audit(req, "account.login", { actorId: user.id, meta: { method: "email_otp" } });
   res.json({ data: mapAccount(getUserById(user.id)) });
@@ -327,12 +342,10 @@ router.post("/login/otp", limitAuth, (req, res) => {
   if (!smsConfigured()) return fail(res, 503, "OTP login is not available yet.");
 
   const problem = verifyOtp(phone, "login", req.body?.code);
-  const user = getUserByPhone(phone);
+  const user = getUserByVerifiedPhone(phone);
   if (problem || !user || user.role !== "member") return fail(res, 401, problem || "The code is wrong or has expired.");
   if (user.status !== "active") return fail(res, 403, "This account is not active. Contact support.");
 
-  // Receiving the code proves the phone belongs to the user.
-  if (!user.phone_verified) db.prepare("UPDATE users SET phone_verified = 1 WHERE id = ?").run(user.id);
   createSession(req, res, user.id, Boolean(req.body?.remember));
   audit(req, "account.login", { actorId: user.id, meta: { method: "otp" } });
   res.json({ data: mapAccount(getUserById(user.id)) });
@@ -403,7 +416,7 @@ router.patch("/me", requireAccount, (req, res) => {
   const old = db.prepare("SELECT avatar_url, state FROM user_profiles WHERE user_id = ?").get(u.id) || {};
   // Photo or logo: one of our own stored images, or "" to remove it.
   const avatar = p.avatarUrl === undefined ? old.avatar_url || "" : String(p.avatarUrl || "");
-  if (avatar && avatar !== old.avatar_url && !/^\/uploads\/[A-Za-z0-9_-]+\.webp$/.test(avatar)) return fail(res, 400, "Upload the photo again.");
+  if (avatar && avatar !== old.avatar_url && !(/^\/uploads\/[A-Za-z0-9_-]+\.webp$/.test(avatar) && mayShowPublicly(avatar))) return fail(res, 400, "Upload the photo again.");
   const website = cleanString(p.companyWebsite, 200);
   if (website && !/^https?:\/\/[^\s]+\.[^\s]+$/i.test(website)) {
     return fail(res, 400, "Website must start with http:// or https://", {
@@ -523,7 +536,7 @@ router.post("/password/forgot", limitForgot, async (req, res) => {
 
   // Phone: same generic answer; the code is sent only to registered numbers.
   if (!smsConfigured()) return fail(res, 503, "Password reset by SMS is not available yet.");
-  const user = getUserByPhone(phone);
+  const user = getUserByVerifiedPhone(phone);
   let devCode;
   if (user && user.role === "member" && user.status === "active" && !otpThrottle(phone, "reset")) {
     const code = issueOtp(phone, "reset");
@@ -557,12 +570,12 @@ router.post("/password/reset", limitForgot, async (req, res) => {
     user = getUserById(row.user_id);
     db.prepare("UPDATE password_resets SET used_at = datetime('now') WHERE id = ?").run(row.id);
     // Opening the emailed link proves the email address.
-    if (user) db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(user.id);
+    if (user) claim(req, user);
   } else {
     const phone = normalizePhone(b.phone);
     const otpProblem = phone ? verifyOtp(phone, "reset", b.code) : "Enter a valid mobile number.";
     if (otpProblem) return fail(res, 400, otpProblem);
-    user = getUserByPhone(phone);
+    user = getUserByVerifiedPhone(phone);
   }
   if (!user || user.role !== "member") return fail(res, 400, "This reset request is invalid. Request a new one.");
 
@@ -684,7 +697,7 @@ router.get("/google/callback", limitAuth, async (req, res) => {
     db.prepare(
       "INSERT OR IGNORE INTO oauth_accounts (provider, provider_user_id, user_id, email) VALUES ('google', ?, ?, ?)"
     ).run(claims.sub, user.id, email || "");
-    db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").run(user.id);
+    claim(req, user);
   }
   createSession(req, res, user.id, saved.remember === "1");
   audit(req, "account.login", { actorId: user.id, meta: { method: "google" } });

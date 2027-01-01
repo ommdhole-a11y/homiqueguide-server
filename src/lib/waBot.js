@@ -11,7 +11,7 @@ import { parseQuery, fixSpelling } from "./queryParser.js";
 import { run, transcribe } from "./ai/router.js";
 import { readFields, insertListing, replaceMedia, MEDIA_MAX } from "./listingWrite.js";
 import { submitForReview } from "./moderation.js";
-import { createAccount, getUserByEmail, getUserByPhone } from "./accounts.js";
+import { createAccount, getUserByEmail, getUserByVerifiedPhone, getUserByTypedPhone } from "./accounts.js";
 import { normalizeEmail, maskEmail, cleanString } from "./validate.js";
 import { createListingLead, addWhatsAppLead } from "./leads.js";
 import { listingImageName } from "./seo.js";
@@ -265,7 +265,7 @@ function show(c, p) {
 function enquire(c, p, message) {
   const { lead: row, duplicate } = createListingLead({
     property: p, name: c.name || "WhatsApp user", email: "", phone: c.phone, message, source: "whatsapp_bot",
-    buyerUserId: getUserByPhone(c.phone)?.id || null, region: "India", interest: p.purpose === "rent" ? "renting" : "buying", budget: "",
+    buyerUserId: getUserByVerifiedPhone(c.phone)?.id || null, region: "India", interest: p.purpose === "rent" ? "renting" : "buying", budget: "",
   });
   audit(null, "lead.enquiry", { entity: "lead", entityId: row.id, meta: { property: p.id, duplicate, by: "whatsapp" } });
 }
@@ -317,7 +317,7 @@ function listMissing({ l, photos = [], done, who }, user) {
 }
 
 function askList(c, again = false, note = "") {
-  const user = getUserByPhone(c.phone);
+  const user = getUserByVerifiedPhone(c.phone);
   const { l, photos = [] } = c.data;
   const k = listMissing(c.data, user);
   const sorry = note ? `${note}\n\n` : again ? "Yeh samajh nahi aaya.\n\n" : "";
@@ -334,6 +334,10 @@ function askList(c, again = false, note = "") {
   if (k === "photos") {
     return sendText(c.phone, `${sorry}Ab property ki photos yahin bhejiye, sab ek saath: ${l.category === "land" ? "plot, raasta aur aas paas" : l.category === "commercial" ? "bahar se aur andar se" : "bahar se, hall, kitchen, bedroom"}.\n\nPhotos milte hi main khud aage badh jaunga.`);
   }
+  // The number was typed into an account on the website but never proved. Only
+  // the account's own sign-in can join the two; otherwise the number is freed.
+  const typed = k === "who" && getUserByTypedPhone(c.phone);
+  if (typed) return sendButtons(c.phone, `${sorry}Yeh mobile number website par ek account mein likha hai: ${maskEmail(typed.email)}\n\nKya yeh aapka account hai?`, [["lo:yes", "Haan, mera hai"], ["lo:no", "Nahi"], ["cancel", "Cancel"]]);
   if (k === "who") return sendText(c.phone, `${sorry}Aakhri baat: apna naam aur email likhiye, jaise: Rahul Sharma, rahul@gmail.com\n\nIsse aapka free account banega, jahan se listing badal sakte hain aur leads dekh sakte hain.`);
   const { v } = readFields({ ...l, region: "India" });
   const size = l[areaKey(l)];
@@ -347,7 +351,7 @@ const EDIT = { kind: ["Type / BHK", ["purpose", "category", "type", "bhk", "carp
 async function listText(c, text) {
   const d = c.data;
   const l = d.l;
-  const user = getUserByPhone(c.phone);
+  const user = getUserByVerifiedPhone(c.phone);
   const k = listMissing(d, user);
   const before = JSON.stringify(d);
   if (k === "purpose" || k === "kind" || k === "bhk") {
@@ -392,6 +396,8 @@ async function listText(c, text) {
       d.done = true;
       return listText(c, text);
     }
+    return askList(c);
+  } else if (k === "who" && getUserByTypedPhone(c.phone)) {
     return askList(c);
   } else if (k === "who") {
     const raw = /[^\s,;<>]+@[^\s,;<>]+/.exec(text)?.[0];
@@ -486,13 +492,17 @@ async function addPhoto(c, file) {
 
 async function publish(c) {
   const d = c.data;
-  let user = getUserByPhone(c.phone);
+  let user = getUserByVerifiedPhone(c.phone);
   if (listMissing(d, user) !== "confirm") return askList(c);
   if (user && user.status !== "active") return sendText(c.phone, `Is number ka account abhi band hai. Madad ke liye: ${SITE()}/contact-us`);
   const { v, errors } = readFields({ ...d.l, region: "India", contactPhone: c.phone, whatsappPhone: c.phone });
   if (Object.keys(errors).length) return sendButtons(c.phone, `Kuch details sahi nahi hain: ${Object.values(errors).join(" ")}`, [["edit", "Kuch badalna hai"], ["cancel", "Cancel"]]);
   const isNew = !user;
   if (isNew) {
+    if (getUserByTypedPhone(c.phone)) {
+      delete d.who;
+      return askList(c);
+    }
     if (getUserByEmail(d.who.email)) {
       delete d.who;
       return askList(c, false, "Is email se pehle se account hai. Doosra email likhiye.");
@@ -577,10 +587,20 @@ function press(c, id) {
   if (k === "lb" && /^\d$/.test(a)) d.l.bhk = Number(a);
   if (k === "lf" && ["full", "semi", "unfurnished"].includes(a)) d.l.furnishing = a;
   if (k === "done") return listPhotosDone(c);
+  if (k === "lo") {
+    const typed = getUserByTypedPhone(c.phone);
+    if (a === "yes" && typed) return sendButtons(c.phone, `Ek baar number verify kar dijiye. Us account mein login karke yeh page kholiye aur "Verify" dabaiye:\n${DASH()}/settings/security\n\nUske baad yahan "Ho gaya" dabaiye. Aapki property ki details yahin save hain.`, [["lo:done", "Ho gaya"], ["lo:no", "Mera account nahi"], ["cancel", "Cancel"]]);
+    if (a === "no" && typed) {
+      // WhatsApp vouches for the sender, so the number is theirs to take off that account.
+      db.prepare("UPDATE users SET phone = NULL, updated_at = datetime('now') WHERE id = ? AND phone_verified = 0").run(typed.id);
+      audit(null, "account.phone_released", { entity: "user", entityId: typed.id, meta: { by: "whatsapp" } });
+    }
+    return askList(c);
+  }
   if (k === "ok") return publish(c);
   if (k === "cancel") return stop(c);
   if (k === "edit") {
-    const user = getUserByPhone(c.phone);
+    const user = getUserByVerifiedPhone(c.phone);
     return sendList(c.phone, "Kya badalna hai?", "Chuniye", Object.entries(EDIT).filter(([e]) => e !== "who" || !user).map(([e, [label]]) => [`e:${e}`, label]));
   }
   if (k === "e" && EDIT[a]) {
@@ -613,7 +633,7 @@ const details = (c) => (numbers) => (Array.isArray(numbers) ? numbers : []).slic
 });
 function where(c) {
   const d = c.data;
-  if (c.step === "list") return `uploading their property. Known: ${JSON.stringify(d.l)}. Photos: ${d.photos?.length || 0}. We are waiting for: ${ASKED[listMissing(d, getUserByPhone(c.phone))] || "photos, or name and email"}. If they ask something, answer it; the chat then repeats what is needed.`;
+  if (c.step === "list") return `uploading their property. Known: ${JSON.stringify(d.l)}. Photos: ${d.photos?.length || 0}. We are waiting for: ${ASKED[listMissing(d, getUserByVerifiedPhone(c.phone))] || "photos, or name and email"}. If they ask something, answer it; the chat then repeats what is needed.`;
   if (c.step === "find") return `searching. Known: ${JSON.stringify(d.f)}. Waiting for: ${ASKED[findMissing(d)] || "nothing"}.`;
   if (c.step === "found") return `saw results for ${JSON.stringify(d.f)}. Last list: ${(d.shown || []).map((id, i) => `${i + 1}. ${live(id)?.title || "gone"} (${live(id) ? priceOf(live(id)) : ""})`).join("; ") || "empty"}.`;
   return "nothing going on.";
@@ -813,7 +833,7 @@ export async function handleMessage(msg, name = "") {
     if (!load(from).step) return void (await sendText(from, "Theek hai, ab hum apni taraf se koi update nahi bhejenge. Dobara chahiye to \"updates on\" likhiye. Property ke baare mein kabhi bhi yahan pooch sakte hain."));
   }
   if (/^updates? (on|chalu)( karo)?\W*$/i.test(words)) {
-    optIn(from, { userId: getUserByPhone(from)?.id || null, name, source: "whatsapp" });
+    optIn(from, { userId: getUserByVerifiedPhone(from)?.id || null, name, source: "whatsapp" });
     return void (await sendText(from, "Updates on ho gaye. HomiqueGuide aapko nayi property aur kaam ki jaankari bhejega. Band karne ke liye kabhi bhi STOP likhiye."));
   }
   if (humanTalking(msg, from)) return;

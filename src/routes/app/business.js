@@ -9,6 +9,7 @@ import { normalizePhone } from "../../lib/validate.js";
 import { orgRole, ORG_MANAGER_ROLES, ORG_ADMIN_ROLES } from "../../lib/access.js";
 import { addActivity } from "../../lib/leads.js";
 import { fail, notFound, str, text, num, oneOf, parseJson } from "./helpers.js";
+import { mayShowPublicly } from "../../lib/privateFiles.js";
 
 const router = Router();
 
@@ -112,7 +113,7 @@ function projectFields(b) {
     price_from: num(b.priceFrom),
     price_to: num(b.priceTo),
     amenities: JSON.stringify((Array.isArray(b.amenities) ? b.amenities : []).map((a) => str(a, 60)).filter(Boolean).slice(0, 40)),
-    cover_url: /^\/uploads\/[A-Za-z0-9_-]+\.webp$/.test(b.coverUrl || "") ? b.coverUrl : "",
+    cover_url: /^\/uploads\/[A-Za-z0-9_-]+\.webp$/.test(b.coverUrl || "") && mayShowPublicly(b.coverUrl) ? b.coverUrl : "",
   };
   const errors = {};
   if (v.name.length < 2) errors.name = "Enter the project name.";

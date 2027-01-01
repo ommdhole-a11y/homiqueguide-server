@@ -11,6 +11,7 @@ import { orgRole, isOrgAdmin, ORG_ADMIN_ROLES, memberships } from "../../lib/acc
 import { notify } from "../../lib/notify.js";
 import { emailConfigured, emailIsDevMode, sendEmail } from "../../services/email.js";
 import { fail, notFound, str, text, oneOf } from "./helpers.js";
+import { mayUseDocument, mayShowPublicly } from "../../lib/privateFiles.js";
 
 const router = Router();
 const PERSONAL_ROLES = ["buyer", "tenant", "owner", "agent", "broker"];
@@ -70,7 +71,7 @@ function orgFields(b) {
     city: str(b.city, 80),
     address: str(b.address, 300),
     about: text(b.about, 2000),
-    logo_url: /^\/uploads\/[A-Za-z0-9_-]+\.webp$/.test(b.logoUrl || "") ? b.logoUrl : "",
+    logo_url: /^\/uploads\/[A-Za-z0-9_-]+\.webp$/.test(b.logoUrl || "") && mayShowPublicly(b.logoUrl) ? b.logoUrl : "",
   };
   const errors = {};
   if (f.name.length < 2) errors.name = "Enter the company name.";
@@ -337,6 +338,7 @@ router.post("/verification", (req, res) => {
   const reraNumber = str(b.reraNumber, 60);
   const reraState = str(b.reraState, 60);
   const documentUrl = /^\/uploads\/[A-Za-z0-9_-]+\.(webp|pdf)$/.test(b.documentUrl || "") ? b.documentUrl : "";
+  if (documentUrl && !mayUseDocument(documentUrl, { userId: req.account.id })) return fail(res, 400, "Upload the document again.");
   if (reraNumber.length < 4) return fail(res, 400, "Enter your RERA registration number.", { fields: { reraNumber: "Required." } });
   const pending = db
     .prepare("SELECT 1 FROM verification_requests WHERE user_id = ? AND status = 'pending' AND IFNULL(organization_id,'') = ?")

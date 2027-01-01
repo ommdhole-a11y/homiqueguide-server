@@ -116,7 +116,7 @@ router.put("/:id/media", loadEditable, (req, res) => {
   const p = req.property;
   if (p.moderation_status === "pending") return fail(res, 409, "This listing is under review. Wait for the result before editing.");
   const backToDraft = ["approved", "rejected"].includes(p.moderation_status);
-  const problem = replaceMedia(p.id, req.body?.items, { backToDraft });
+  const problem = replaceMedia(p.id, req.body?.items, { backToDraft, userId: req.account.id });
   if (problem) return fail(res, 400, problem);
   res.json({ data: mapListing(db.prepare("SELECT * FROM properties WHERE id = ?").get(p.id), { owner: true }), wentBackToDraft: backToDraft });
 });
