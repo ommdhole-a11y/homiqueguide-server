@@ -11,7 +11,9 @@ const { publicPostList, cleanHtml } = await import("../src/routes/blog.js");
 const { SITE_GUIDES } = await import("../src/seed/siteGuides.js");
 const { BLOG_BATCH_1 } = await import("../src/seed/blogBatch1.js");
 const { BLOG_BATCH_2 } = await import("../src/seed/blogBatch2.js");
-const REWRITTEN = [...BLOG_BATCH_1, ...BLOG_BATCH_2];
+const { BLOG_BATCH_3 } = await import("../src/seed/blogBatch3.js");
+// The newest version of each guide.
+const REWRITTEN = [...new Map([...BLOG_BATCH_1, ...BLOG_BATCH_2, ...BLOG_BATCH_3].map((b) => [`${b.region}/${b.slug}`, b])).values()];
 const { withoutSourceLinks } = await import("../src/lib/sourceLinks.js");
 
 test("UK and US guides are in the database, complete and published", () => {
@@ -36,7 +38,8 @@ test("UK and US guides are in the database, complete and published", () => {
 test("rewritten guides keep the blog rules and lose nothing when saved", () => {
   assert.equal(BLOG_BATCH_1.length, 10);
   assert.equal(BLOG_BATCH_2.length, 23);
-  assert.equal(new Set(REWRITTEN.map((b) => `${b.region}/${b.slug}`)).size, 33);
+  assert.equal(BLOG_BATCH_3.length, 12);
+  assert.equal(REWRITTEN.length, 39);
   for (const b of REWRITTEN) {
     assert.ok(b.metaTitle.length >= 50 && b.metaTitle.length <= 60, b.slug);
     assert.ok(b.metaDescription.length >= 140 && b.metaDescription.length <= 160, b.slug);
