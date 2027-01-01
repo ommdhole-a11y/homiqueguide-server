@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { nanoid } from "nanoid";
+import sanitizeHtml from "sanitize-html";
 import db from "../db.js";
 import { requireAuth, normalizeRegion } from "../middleware/auth.js";
+import { moveToTrash } from "../lib/trash.js";
 
 // Blog posts, written and managed by staff in the admin panel.
 // Public pages read only published posts (see the /public routes at the end).
@@ -40,17 +42,24 @@ export const slugify = (s) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 120);
 
-// Staff write the article as simple HTML. Strip anything that could run code.
-export function cleanHtml(html) {
-  return String(html || "")
-    // Whole blocks first (tag, content and closing tag), then any stray opening or closing tags.
-    .replace(/<\s*(script|style|iframe|object|embed|form|textarea|select|button)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
-    .replace(/<\s*\/?\s*(script|style|iframe|object|embed|form|input|textarea|select|button|meta|link|base)\b[^>]*>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/(href|src)\s*=\s*("|')\s*(javascript|data|vbscript):[^"']*\2/gi, '$1="#"')
-    .trim()
-    .slice(0, 200000);
-}
+// Staff write the article as simple HTML. Only the tags, attributes and link
+// types listed here survive, so nothing in an article can run code.
+const ARTICLE = {
+  allowedTags: ["h2", "h3", "h4", "h5", "p", "br", "hr", "strong", "b", "em", "i", "u", "s", "small", "sub", "sup", "mark", "blockquote", "code", "pre",
+    "ul", "ol", "li", "a", "img", "figure", "figcaption", "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "div", "span", "section"],
+  allowedAttributes: {
+    "*": ["id", "class"], a: ["href", "title", "target", "rel"], img: ["src", "alt", "title", "width", "height", "loading"],
+    th: ["colspan", "rowspan", "scope"], td: ["colspan", "rowspan"], ol: ["start"],
+  },
+  allowedSchemes: ["https", "http", "mailto", "tel"],
+  allowedSchemesByTag: { img: ["https"] },
+  allowProtocolRelative: false,
+  transformTags: {
+    h1: "h2", // the page title is the only h1
+    a: (tagName, attribs) => ({ tagName, attribs: attribs.target === "_blank" ? { ...attribs, rel: [...new Set(`${attribs.rel || ""} noopener`.trim().split(/\s+/))].join(" ") } : attribs }),
+  },
+};
+export const cleanHtml = (html) => sanitizeHtml(String(html || "").slice(0, 200000), ARTICLE).trim();
 
 function readFaqs(list) {
   if (!Array.isArray(list)) return [];
@@ -80,7 +89,8 @@ export function mapPost(row, { withContent = true } = {}) {
     faqs: JSON.parse(row.faqs || "[]"),
     words: String(row.content || "").replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
   };
-  if (withContent) post.content = row.content;
+  // Cleaned on the way out too: articles saved under older rules are still there.
+  if (withContent) post.content = cleanHtml(row.content);
   return post;
 }
 
@@ -170,8 +180,7 @@ router.put("/:id", requireAuth, (req, res) => {
 });
 
 router.delete("/:id", requireAuth, (req, res) => {
-  const r = db.prepare("DELETE FROM blog_posts WHERE id = ?").run(req.params.id);
-  if (!r.changes) return res.status(404).json({ error: "Post not found." });
+  if (!moveToTrash("blog_posts", req.params.id, req.user.id)) return res.status(404).json({ error: "Post not found." });
   res.status(204).end();
 });
 

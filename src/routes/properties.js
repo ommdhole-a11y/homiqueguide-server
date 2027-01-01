@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import db from "../db.js";
 import { mapProperties, mapProperty } from "../mappers.js";
 import { requireAuth, normalizeRegion } from "../middleware/auth.js";
+import { moveToTrash } from "../lib/trash.js";
 
 const router = Router();
 
@@ -23,7 +24,7 @@ router.get("/", requireAuth, (req, res) => {
 });
 
 router.get("/:id", requireAuth, (req, res) => {
-  const row = db.prepare("SELECT * FROM properties WHERE id = ?").get(req.params.id);
+  const row = db.prepare("SELECT * FROM properties WHERE id = ? AND deleted_at IS NULL").get(req.params.id);
   if (!row) return res.status(404).json({ error: "Property not found." });
   res.json({ data: mapProperty(row) });
 });
@@ -79,7 +80,7 @@ router.post("/", requireAuth, (req, res) => {
 });
 
 router.put("/:id", requireAuth, (req, res) => {
-  const existing = db.prepare("SELECT * FROM properties WHERE id = ?").get(req.params.id);
+  const existing = db.prepare("SELECT * FROM properties WHERE id = ? AND deleted_at IS NULL").get(req.params.id);
   if (!existing) return res.status(404).json({ error: "Property not found." });
 
   const body = req.body || {};
@@ -127,8 +128,7 @@ router.put("/:id", requireAuth, (req, res) => {
 });
 
 router.delete("/:id", requireAuth, (req, res) => {
-  const result = db.prepare("DELETE FROM properties WHERE id = ?").run(req.params.id);
-  if (!result.changes) return res.status(404).json({ error: "Property not found." });
+  if (!moveToTrash("properties", req.params.id, req.user.id)) return res.status(404).json({ error: "Property not found." });
   res.json({ success: true });
 });
 

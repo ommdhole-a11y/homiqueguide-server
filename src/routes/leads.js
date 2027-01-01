@@ -5,6 +5,9 @@ import { mapLead } from "../mappers.js";
 import { requireAuth, normalizeRegion } from "../middleware/auth.js";
 import { STAGE_LABEL, addActivity } from "../lib/leads.js";
 import { notify } from "../lib/notify.js";
+import { moveToTrash } from "../lib/trash.js";
+import { page, text } from "./app/helpers.js";
+import { cleanString, normalizeEmail, normalizePhone } from "../lib/validate.js";
 
 // Admin lead list with the listing it came from (photo, price, place, lister)
 // and where the lister has got to with it (stage, next follow-up).
@@ -34,6 +37,16 @@ export function leadGroup(l) {
   if (!l.source || l.source === "contact") return "contact";
   return "other";
 }
+
+// The same rule in SQL, so the list can be filtered and counted a page at a time.
+const GROUP_SQL = `CASE
+    WHEN l.source IN ('whatsapp_bot', 'whatsapp') THEN 'whatsapp'
+    WHEN l.source = 'dealers' THEN 'dealers'
+    WHEN l.source = 'builder_page' THEN 'property'
+    WHEN substr(l.source, 1, 9) = 'packages_' THEN 'packages'
+    WHEN l.property_id IS NOT NULL AND l.property_id <> '' OR l.project_id IS NOT NULL AND l.project_id <> '' OR l.source IN (${OF_PROPERTY.map((s) => `'${s}'`).join(", ")}) THEN 'property'
+    WHEN COALESCE(l.source, '') IN ('', 'contact') THEN 'contact'
+    ELSE 'other' END`;
 
 function mapAdminLead(r) {
   return {
@@ -72,7 +85,48 @@ const router = Router();
 const INTERESTS = ["buying", "selling", "renting", "investing"];
 const STATUSES = ["New", "Contacted", "Qualified", "Closed", "Lost"];
 
+// ?page=1&limit=50 with filters gives one page, the tab counts and the totals
+// above the list. Without ?page every lead comes at once (older panel).
+function leadPage(req, res) {
+  const q = req.query;
+  const { limit, offset, page: p } = page(req, 1000);
+  const base = ["l.deleted_at IS NULL"];
+  const params = {};
+  const add = (list, sql, key, value) => { list.push(sql); params[key] = value; };
+  const region = normalizeRegion(q.region);
+  if (region) add(base, "l.region = @region", "region", region);
+  const inGroup = [...base];
+  const group = String(q.group || "all");
+  if (group !== "all") add(inGroup, `${GROUP_SQL} = @group`, "group", group);
+  const where = [...inGroup];
+  if (STATUSES.includes(q.status)) add(where, "l.status = @status", "status", q.status);
+  if (INTERESTS.includes(q.interest)) add(where, "l.interest = @interest", "interest", q.interest);
+  if (q.assigned === "none") where.push("COALESCE(l.assigned_to, '') = ''");
+  else if (q.assigned) add(where, "l.assigned_to = @assigned", "assigned", String(q.assigned));
+  for (const [key, sign] of [["from", ">="], ["to", "<="]]) {
+    const t = Date.parse(q[key] || "");
+    if (Number.isFinite(t)) add(where, `l.created_at ${sign} @${key}`, key, new Date(t).toISOString().slice(0, 19).replace("T", " "));
+  }
+  const text = String(q.q || "").trim().slice(0, 80).replace(/[\\%_]/g, "\\$&");
+  if (text) add(where, "(l.name LIKE @q ESCAPE '\\' OR l.email LIKE @q ESCAPE '\\' OR l.phone LIKE @q ESCAPE '\\' OR p.title LIKE @q ESCAPE '\\')", "q", `%${text}%`);
+
+  // better-sqlite3 refuses parameters a query does not use.
+  const only = (sql) => Object.fromEntries(Object.entries(params).filter(([k]) => new RegExp(`@${k}\\b`).test(sql)));
+  const one = (sql) => db.prepare(sql).get(only(sql));
+  const all = (sql, extra = {}) => db.prepare(sql).all({ ...only(sql), ...extra });
+  const counts = { all: 0 };
+  for (const r of all(`SELECT ${GROUP_SQL} AS g, COUNT(*) n FROM leads l WHERE ${base.join(" AND ")} GROUP BY g`)) { counts[r.g] = r.n; counts.all += r.n; }
+  const stats = one(`SELECT COUNT(*) AS total, COALESCE(SUM(l.status = 'New'), 0) AS fresh, COALESCE(SUM(COALESCE(l.assigned_to, '') = ''), 0) AS unassigned,
+      COALESCE(SUM(datetime((SELECT MIN(f.due_at) FROM follow_ups f WHERE f.lead_id = l.id AND f.done_at IS NULL)) < datetime('now')), 0) AS overdue
+    FROM leads l WHERE ${inGroup.join(" AND ")}`);
+  const total = one(`SELECT COUNT(*) n FROM leads l LEFT JOIN properties p ON p.id = l.property_id WHERE ${where.join(" AND ")}`).n;
+  const rows = all(`${ADMIN_SELECT} WHERE ${where.join(" AND ")} ORDER BY l.created_at DESC, l.id LIMIT @limit OFFSET @offset`, { limit, offset });
+  const assignees = all(`SELECT DISTINCT u.id, u.name FROM leads l JOIN users u ON u.id = l.assigned_to WHERE ${base.join(" AND ")} ORDER BY u.name COLLATE NOCASE LIMIT 200`);
+  res.json({ data: rows.map(mapAdminLead), total, page: p, limit, counts, stats, assignees });
+}
+
 router.get("/", requireAuth, (req, res) => {
+  if (req.query.page) return leadPage(req, res);
   const region = normalizeRegion(req.query.region);
   const where = region ? "WHERE l.deleted_at IS NULL AND l.region = ?" : "WHERE l.deleted_at IS NULL";
   const rows = db.prepare(`${ADMIN_SELECT} ${where} ORDER BY l.created_at DESC`).all(...(region ? [region] : []));
@@ -117,7 +171,7 @@ router.post("/assign", requireAuth, (req, res) => {
 
 // One lead with its timeline and follow-ups (read view for admins).
 router.get("/:id", requireAuth, (req, res) => {
-  const row = db.prepare(`${ADMIN_SELECT} WHERE l.id = ?`).get(req.params.id);
+  const row = db.prepare(`${ADMIN_SELECT} WHERE l.id = ? AND l.deleted_at IS NULL`).get(req.params.id);
   if (!row) return res.status(404).json({ error: "Lead not found." });
   const activities = db
     .prepare(
@@ -135,7 +189,7 @@ router.get("/:id", requireAuth, (req, res) => {
 });
 
 router.patch("/:id", requireAuth, (req, res) => {
-  const existing = db.prepare("SELECT * FROM leads WHERE id = ?").get(req.params.id);
+  const existing = db.prepare("SELECT * FROM leads WHERE id = ? AND deleted_at IS NULL").get(req.params.id);
   if (!existing) return res.status(404).json({ error: "Lead not found." });
 
   const { status, interest } = req.body || {};
@@ -153,15 +207,32 @@ router.patch("/:id", requireAuth, (req, res) => {
 });
 
 router.delete("/:id", requireAuth, (req, res) => {
-  const result = db.prepare("DELETE FROM leads WHERE id = ?").run(req.params.id);
-  if (!result.changes) return res.status(404).json({ error: "Lead not found." });
+  if (!moveToTrash("leads", req.params.id, req.user.id)) return res.status(404).json({ error: "Lead not found." });
   res.json({ success: true });
 });
 
-export function createLead({ name, email, phone, interest, region, message, source }) {
+// Phones are kept as typed (UK and US numbers come without a country code),
+// only in E.164 when that is certain.
+function readPhone(value) {
+  const typed = cleanString(typeof value === "string" ? value : "", 30);
+  if (!typed) return "";
+  const digits = typed.replace(/\D/g, "").length;
+  if (!/^[+\d][\d\s().-]*$/.test(typed) || digits < 7 || digits > 15) return null;
+  return normalizePhone(typed) || typed;
+}
+
+export function createLead({ interest, region, source, ...typed }) {
   const normalizedRegion = normalizeRegion(region);
-  if (!name || !email || !normalizedRegion) {
-    return { error: "Name, email, and region are required.", status: 400 };
+  const name = cleanString(typeof typed.name === "string" ? typed.name : "", 80);
+  const email = typeof typed.email === "string" ? normalizeEmail(typed.email) : null;
+  const phone = readPhone(typed.phone);
+  const message = text(typeof typed.message === "string" ? typed.message : "", 4000);
+  const fields = {};
+  if (name.length < 2) fields.name = "Enter your name.";
+  if (!email) fields.email = "Enter a valid email address.";
+  if (phone === null) fields.phone = "Enter a valid phone number.";
+  if (Object.keys(fields).length || !normalizedRegion) {
+    return { error: Object.values(fields)[0] || "Region is required.", fields, status: 400 };
   }
 
   const mappedInterest = INTERESTS.includes(String(interest || "").toLowerCase())
@@ -171,7 +242,7 @@ export function createLead({ name, email, phone, interest, region, message, sour
   // The same form sent twice (double tap, retry on a slow network) is one lead.
   const twin = db
     .prepare("SELECT * FROM leads WHERE email = ? AND name = ? AND phone = ? AND region = ? AND message = ? AND source = ? AND deleted_at IS NULL AND created_at >= datetime('now', '-10 minutes') LIMIT 1")
-    .get(String(email), String(name), String(phone || ""), normalizedRegion, String(message || ""), String(source || "contact"));
+    .get(email, name, phone, normalizedRegion, message, source || "contact");
   if (twin) return { data: mapLead(twin) };
 
   const id = nanoid();
@@ -182,10 +253,10 @@ export function createLead({ name, email, phone, interest, region, message, sour
     id,
     name,
     email,
-    phone || "",
+    phone,
     mappedInterest,
     normalizedRegion,
-    message || "",
+    message,
     source || "contact"
   );
 

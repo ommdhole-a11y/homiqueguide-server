@@ -2,15 +2,18 @@ import { Router } from "express";
 import jwt from "jsonwebtoken";
 import db from "../db.js";
 import { panelUser, requirePanel, passwordMark, setupUser, PANEL_ROLES } from "../middleware/auth.js";
-import { rateLimit, audit } from "../lib/security.js";
+import { rateLimit, audit, isProduction } from "../lib/security.js";
 import { checkPassword, hashPassword, upgradeHash } from "../lib/passwords.js";
 import { passwordProblem } from "../lib/validate.js";
 
 const router = Router();
 
 const byId = (id) => db.prepare("SELECT * FROM users WHERE id = ?").get(id);
-const makeToken = (user) =>
-  jwt.sign({ sub: user.id, role: user.role, pm: passwordMark(user) }, process.env.JWT_SECRET, { expiresIn: "12h" });
+// Passwords printed in our own setup guide. On the live server such a login can
+// only be used to choose a new one (middleware/auth.js).
+const isKnown = (password) => isProduction() && ["admin123", "change-me"].includes(password);
+const makeToken = (user, mustChange = false) =>
+  jwt.sign({ sub: user.id, role: user.role, pm: passwordMark(user), ...(mustChange ? { mc: 1 } : {}) }, process.env.JWT_SECRET, { expiresIn: "12h" });
 
 // Admin panel login. Staff only; public accounts use /api/account.
 router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 * 60_000 }), async (req, res) => {
@@ -39,11 +42,12 @@ router.post("/login", rateLimit({ name: "admin-login", limit: 10, windowMs: 15 *
   await upgradeHash(db, user, password);
   db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(user.id);
   audit(req, "admin.login", { actorId: user.id });
-  const token = makeToken(byId(user.id)); // read again: the stored hash may just have been upgraded
+  const mustChange = isKnown(password);
+  const token = makeToken(byId(user.id), mustChange); // read again: the stored hash may just have been upgraded
 
   return res.json({
     token,
-    user: panelUser(user),
+    user: { ...panelUser(user), ...(mustChange ? { mustChangePassword: true } : {}) },
   });
 });
 

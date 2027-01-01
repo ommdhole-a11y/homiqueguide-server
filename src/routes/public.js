@@ -88,7 +88,9 @@ router.get("/:region/settings", requireRegion, (req, res) => {
 const limitLead = rateLimit({ name: "public-lead", limit: 20, windowMs: 60 * 60_000 });
 router.post("/:region/leads", requireRegion, limitLead, (req, res) => {
   const body = req.body || {};
-  const subject = String(body.subject || "").toLowerCase();
+  if (body.website) return res.status(201).json({ message: "Lead submitted successfully." }); // honeypot
+  const typed = (v) => (typeof v === "string" ? v : "");
+  const subject = typed(body.subject).toLowerCase();
   let interest = body.interest;
   if (!interest) {
     if (subject.includes("sell")) interest = "selling";
@@ -103,12 +105,12 @@ router.post("/:region/leads", requireRegion, limitLead, (req, res) => {
     phone: body.phone,
     interest,
     region: req.region,
-    message: [body.subject && body.message ? `Subject: ${String(body.subject).slice(0, 150)}` : "", body.message || body.subject || ""].filter(Boolean).join("\n"),
-    source: body.source || "contact",
+    message: [typed(body.subject) && typed(body.message) ? `Subject: ${typed(body.subject).slice(0, 150)}` : "", typed(body.message) || typed(body.subject)].filter(Boolean).join("\n"),
+    source: body.source === "dealers" ? "dealers" : "contact", // the two forms on the websites
   });
 
   if (result.error) {
-    return res.status(result.status || 400).json({ error: result.error });
+    return res.status(result.status || 400).json({ error: result.error, fields: result.fields });
   }
 
   res.status(201).json({ data: result.data, message: "Lead submitted successfully." });
@@ -272,10 +274,15 @@ router.post("/:region/properties/:slug/report", requireRegion, limitReport, load
   db.prepare("INSERT INTO property_reports (id, property_id, reporter_user_id, reason, details, reporter_hash) VALUES (?, ?, ?, ?, ?, ?)").run(
     nanoid(), property.id, req.account?.id || null, reason, cleanString(req.body?.details, 1000), reporter
   );
-  const open = db.prepare("SELECT COUNT(*) n FROM property_reports WHERE property_id = ? AND status = 'open'").get(property.id).n;
-  if (open >= 3) {
+  // Anyone can report, and staff see every report. Only members with a proved
+  // email or phone and a week-old account can hide a listing together, so a
+  // rival cannot take one down with three phones or three new accounts.
+  const trusted = db.prepare(`SELECT COUNT(DISTINCT r.reporter_user_id) n FROM property_reports r JOIN users u ON u.id = r.reporter_user_id
+    WHERE r.property_id = ? AND r.status = 'open' AND u.status = 'active' AND u.deleted_at IS NULL
+      AND (u.email_verified = 1 OR u.phone_verified = 1) AND u.created_at <= datetime('now', '-7 days')`).get(property.id).n;
+  if (trusted >= 3) {
     db.prepare("UPDATE properties SET moderation_status = 'pending', status = 'Draft', submitted_at = datetime('now') WHERE id = ?").run(property.id);
-    db.prepare("INSERT INTO moderation_events (property_id, action, note) VALUES (?, 'hidden', 'Hidden after 3 reports; waiting for review')").run(property.id);
+    db.prepare("INSERT INTO moderation_events (property_id, action, note) VALUES (?, 'hidden', 'Hidden after reports by 3 confirmed members; waiting for review')").run(property.id);
     notify(property.owner_user_id || property.created_by, "property_moderation", "Your listing is hidden for a check", `${property.title}. Several people reported it. Our team will review it soon.`, `/properties/${property.id}`);
     audit(req, "property.hidden_by_reports", { actorId: null, entity: "property", entityId: property.id });
   }

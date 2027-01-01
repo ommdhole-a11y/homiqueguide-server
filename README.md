@@ -15,7 +15,7 @@ API base: `http://localhost:4000`
 
 Admin login (default):
 - Email: `admin@homiqueguide.com`
-- Password: `admin123`
+- Password: `admin123` on your own computer only. Set `ADMIN_PASSWORD` for a server; if it is missing there, a random one is made and printed once in the log.
 
 ## Endpoints
 

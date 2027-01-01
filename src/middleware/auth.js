@@ -29,7 +29,7 @@ const allow = (bySection) => (req, res, next) => {
     return res.status(401).json({ error: "Authentication required." });
   }
 
-  let user;
+  let user, mustChange = false;
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
     user = db.prepare("SELECT * FROM users WHERE id = ?").get(payload.sub);
@@ -39,10 +39,14 @@ const allow = (bySection) => (req, res, next) => {
     if (payload.pm && payload.pm !== passwordMark(user)) {
       return res.status(401).json({ error: "Your password was changed. Sign in again." });
     }
+    mustChange = Boolean(payload.mc);
   } catch {
     return res.status(401).json({ error: "Invalid or expired token." });
   }
-  req.user = panelUser(user);
+  if (mustChange && req.baseUrl !== "/api/auth") {
+    return res.status(403).json({ error: "Choose a new password first: this one is the default from the setup guide.", code: "change_password" });
+  }
+  req.user = { ...panelUser(user), ...(mustChange ? { mustChangePassword: true } : {}) };
   if (user.role === "staff") {
     const no = bySection && refusal(req.user.access, req);
     if (no) return res.status(403).json({ error: no });

@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import db from "../db.js";
 import { requireAuth, normalizeRegion } from "../middleware/auth.js";
 import { cleanHtml, slugify } from "./blog.js";
+import { moveToTrash } from "../lib/trash.js";
 
 // News & Insights: short, dated news stories, kept separate from the blog
 // (which holds evergreen guides). Staff manage both in the admin panel.
@@ -49,7 +50,7 @@ export function mapNews(row, { withContent = true } = {}) {
     updatedAt: row.updated_at,
     words: String(row.content || "").replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
   };
-  if (withContent) item.content = row.content;
+  if (withContent) item.content = cleanHtml(row.content);
   return item;
 }
 
@@ -149,8 +150,7 @@ router.put("/:id", requireAuth, (req, res) => {
 });
 
 router.delete("/:id", requireAuth, (req, res) => {
-  const r = db.prepare("DELETE FROM news_posts WHERE id = ?").run(req.params.id);
-  if (!r.changes) return res.status(404).json({ error: "Story not found." });
+  if (!moveToTrash("news_posts", req.params.id, req.user.id)) return res.status(404).json({ error: "Story not found." });
   res.status(204).end();
 });
 

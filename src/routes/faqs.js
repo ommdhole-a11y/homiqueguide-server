@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import db from "../db.js";
 import { mapFaq } from "../mappers.js";
 import { requireAuth, normalizeRegion } from "../middleware/auth.js";
+import { moveToTrash } from "../lib/trash.js";
 
 const router = Router();
 
@@ -54,8 +55,7 @@ router.put("/:id", requireAuth, (req, res) => {
 });
 
 router.delete("/:id", requireAuth, (req, res) => {
-  const result = db.prepare("DELETE FROM faqs WHERE id = ?").run(req.params.id);
-  if (!result.changes) return res.status(404).json({ error: "FAQ not found." });
+  if (!moveToTrash("faqs", req.params.id, req.user.id)) return res.status(404).json({ error: "FAQ not found." });
   res.json({ success: true });
 });
 

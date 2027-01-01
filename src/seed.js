@@ -1,4 +1,5 @@
 import "dotenv/config";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { nanoid } from "nanoid";
 import db from "./db.js";
@@ -354,15 +355,23 @@ function clearAll() {
 
 // Runs as a single transaction: if any insert fails, nothing is written,
 // so a half-seeded database can never block the next start.
+// It empties the tables first, so on the live server it runs only on an empty database.
 export function seed() {
-  db.transaction(seedAll)();
+  const live = process.env.NODE_ENV === "production";
+  if (live && db.prepare("SELECT 1 FROM users LIMIT 1").get()) {
+    throw new Error("This is the live database and it has data. Seeding would delete it, so nothing was changed.");
+  }
+  db.transaction(() => seedAll(live))();
 }
 
-function seedAll() {
+function seedAll(live) {
   clearAll();
 
   const email = process.env.ADMIN_EMAIL || "admin@homiqueguide.com";
-  const password = process.env.ADMIN_PASSWORD || "admin123";
+  // No known default on the live server: without ADMIN_PASSWORD a random one is made.
+  const chosen = process.env.ADMIN_PASSWORD || "";
+  const made = live && (!chosen || chosen === "admin123") ? crypto.randomBytes(12).toString("base64url") : "";
+  const password = made || chosen || "admin123";
   const passwordHash = bcrypt.hashSync(password, 10);
 
   db.prepare(
@@ -377,7 +386,7 @@ function seedAll() {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  for (const p of properties) {
+  for (const p of live ? [] : properties) {
     insertProperty.run(
       nanoid(),
       p.title,
@@ -403,7 +412,7 @@ function seedAll() {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  for (const l of leads) {
+  for (const l of live ? [] : leads) {
     insertLead.run(
       nanoid(),
       l.name,
@@ -463,7 +472,7 @@ function seedAll() {
   }
 
   console.log("Database seeded successfully.");
-  console.log(`Admin login: ${email} (password from ADMIN_PASSWORD)`);
+  console.log(`Admin login: ${email} (${made ? `password: ${made} - change it after signing in` : "password from ADMIN_PASSWORD"})`);
 }
 
 const isDirectRun = process.argv[1] && process.argv[1].endsWith("seed.js");

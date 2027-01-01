@@ -3,6 +3,7 @@ import path from "path";
 import db, { uploadsDir } from "./db.js";
 import { saveAsWebp, VARIANT_WIDTHS, variantKeys } from "./routes/uploads.js";
 import { keyFromUrl, removeFiles } from "./lib/storage.js";
+import { trashUrls } from "./lib/trash.js";
 
 const LEGACY = /^\/uploads\/([A-Za-z0-9_-]+)\.(jpg|png|avif)$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -57,6 +58,11 @@ export async function optimizeUploads() {
     } catch {
       // table not created yet
     }
+  }
+  try {
+    urls.push(...trashUrls());
+  } catch {
+    // table not created yet
   }
   // Pictures placed inside article text count as used too.
   for (const table of ["blog_posts", "news_posts"]) {

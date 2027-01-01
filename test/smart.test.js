@@ -382,19 +382,31 @@ test("visit slots cannot be double booked; cancel frees the time", async () => {
   assert.ok(leads.length >= 1 && leads.every((l) => typeof l.score === "string"));
 });
 
-test("three different people reporting hides the listing; one person cannot", async () => {
+test("reports: strangers and new accounts cannot hide a listing, three confirmed members can", async () => {
   const owner = await signup("owner");
   const p = await liveListing(owner);
   const send = (c) => c.call("POST", "/api/public/india/properties/" + p.slug + "/report", { reason: "fake_listing" });
-  const same = client();
-  for (let i = 0; i < 4; i++) await send(same);
-  assert.equal(db.prepare("SELECT status FROM properties WHERE id = ?").get(p.id).status, "Active");
-  const ins = db.prepare("INSERT INTO property_reports (id, property_id, reason, reporter_hash) VALUES (?, ?, 'fraud', ?)");
-  ins.run("x1" + p.id, p.id, "h1");
-  db.prepare("UPDATE property_reports SET reporter_hash = 'h2' WHERE property_id = ? AND reporter_hash <> 'h1'").run(p.id);
-  await send(same);
-  const row = db.prepare("SELECT status, moderation_status FROM properties WHERE id = ?").get(p.id);
-  assert.deepEqual(row, { status: "Draft", moderation_status: "pending" });
+  const state = () => db.prepare("SELECT status, moderation_status FROM properties WHERE id = ?").get(p.id);
+  for (let i = 0; i < 4; i++) {
+    await send(client());
+    db.prepare("UPDATE property_reports SET reporter_hash = ? WHERE property_id = ? AND reporter_user_id IS NULL AND length(reporter_hash) = 32").run("h" + i, p.id);
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM property_reports WHERE property_id = ?").get(p.id).n, 4);
+  assert.equal(state().status, "Active", "four anonymous reports only go to staff");
+  const report = async (age) => {
+    const m = await signup("buyer");
+    db.prepare("UPDATE users SET email_verified = 1, created_at = datetime('now', ?) WHERE id = ?").run(age, m.account.id);
+    resetRateLimits();
+    assert.equal((await send(m)).status, 201);
+    db.prepare("UPDATE property_reports SET reporter_hash = ? WHERE property_id = ? AND reporter_user_id = ?").run("m" + m.account.id, p.id, m.account.id);
+  };
+  for (let i = 0; i < 3; i++) await report("-1 hour");
+  assert.equal(state().status, "Active", "accounts made today do not count");
+  await report("-30 days");
+  await report("-30 days");
+  assert.equal(state().status, "Active");
+  await report("-30 days");
+  assert.deepEqual(state(), { status: "Draft", moderation_status: "pending" });
 });
 
 const hook = (msg, secret = "app-secret") => {

@@ -4,6 +4,7 @@ import db from "../db.js";
 import { mapBanner } from "../mappers.js";
 import { requireAuth, normalizeRegion } from "../middleware/auth.js";
 import { deleteUploadIfUnused } from "./uploads.js";
+import { moveToTrash } from "../lib/trash.js";
 
 const router = Router();
 
@@ -93,11 +94,8 @@ router.put("/:id", requireAuth, (req, res) => {
 });
 
 router.delete("/:id", requireAuth, (req, res) => {
-  const row = db.prepare("SELECT * FROM banners WHERE id = ?").get(req.params.id);
-  if (!row) return res.status(404).json({ error: "Banner not found." });
-  db.prepare("DELETE FROM banners WHERE id = ?").run(req.params.id);
-  deleteUploadIfUnused(row.image_url, urlInUse);
-  deleteUploadIfUnused(row.mobile_image_url, urlInUse);
+  // Its pictures stay while it can be brought back; the daily clean-up removes them later.
+  if (!moveToTrash("banners", req.params.id, req.user.id)) return res.status(404).json({ error: "Banner not found." });
   res.json({ success: true });
 });
 

@@ -16,11 +16,15 @@ import { startWaiting } from "../lib/plans.js";
 import { offerAfterLive } from "../lib/recommend.js";
 import { refreshListing, checkBroker, trustOf } from "../lib/trust/index.js";
 import { signedUrl } from "../lib/privateFiles.js";
+import { KEEP_DAYS, listTrash, restoreFromTrash } from "../lib/trash.js";
+import { page } from "./app/helpers.js";
 
 const router = Router();
 router.use(requireAuth);
 
 const oneOf = (v, list) => (list.includes(v) ? v : null);
+// One page at a time with ?page=; without it the newest `max` rows, as before.
+const part = (req, max) => (req.query.page ? page(req) : { limit: max, offset: 0, page: 1 });
 const clip = (v, n) => String(v ?? "").trim().slice(0, n);
 
 // How fast the API answers (p50, p95) and what fails, since it last started.
@@ -55,15 +59,17 @@ router.get("/overview", (req, res) => {
 
 router.get("/moderation", (req, res) => {
   const status = oneOf(req.query.status, ["pending", "changes_requested", "rejected", "approved"]) || "pending";
+  const { limit, offset, page: pageNo } = part(req, 200);
+  const total = db.prepare("SELECT COUNT(*) n FROM properties p WHERE p.moderation_status = ? AND p.deleted_at IS NULL AND (p.owner_user_id IS NOT NULL OR p.organization_id IS NOT NULL)").get(status).n;
   const rows = db
     .prepare(
       `SELECT p.*, u.name AS owner_name, u.email AS owner_email, u.phone AS owner_phone, o.name AS org_name
        FROM properties p LEFT JOIN users u ON u.id = COALESCE(p.owner_user_id, p.created_by)
        LEFT JOIN organizations o ON o.id = p.organization_id
        WHERE p.moderation_status = ? AND p.deleted_at IS NULL AND (p.owner_user_id IS NOT NULL OR p.organization_id IS NOT NULL)
-       ORDER BY COALESCE(p.submitted_at, p.updated_at) ${status === "pending" ? "ASC" : "DESC"} LIMIT 200`
+       ORDER BY COALESCE(p.submitted_at, p.updated_at) ${status === "pending" ? "ASC" : "DESC"}, p.id LIMIT ? OFFSET ?`
     )
-    .all(status);
+    .all(status, limit, offset);
   res.json({
     data: rows.map((r) => ({
       ...mapListing(r, { owner: true }),
@@ -75,6 +81,9 @@ router.get("/moderation", (req, res) => {
       trust: trustOf(r.id, r.trust_score),
       history: db.prepare("SELECT action, note, created_at FROM moderation_events WHERE property_id = ? ORDER BY created_at DESC LIMIT 10").all(r.id),
     })),
+    total,
+    page: pageNo,
+    limit,
   });
 });
 
@@ -129,16 +138,18 @@ router.get("/users", (req, res) => {
     where.push("u.status = @status");
     params.status = req.query.status;
   }
+  const { limit, offset, page: p } = part(req, 500);
+  const total = db.prepare(`SELECT COUNT(*) n FROM users u WHERE ${where.join(" AND ")}`).get(params).n;
   const rows = db
     .prepare(
       `SELECT u.id, u.name, u.email, u.phone, u.status, u.email_verified, u.phone_verified, u.created_at, u.last_login_at,
          (SELECT group_concat(role) FROM user_roles r WHERE r.user_id = u.id) AS roles,
          (SELECT verified_at FROM user_profiles p WHERE p.user_id = u.id) AS verified_at,
          (SELECT COUNT(*) FROM properties p WHERE (p.owner_user_id = u.id OR p.created_by = u.id) AND p.deleted_at IS NULL) AS listings
-       FROM users u WHERE ${where.join(" AND ")} ORDER BY u.created_at DESC LIMIT 500`
+       FROM users u WHERE ${where.join(" AND ")} ORDER BY u.created_at DESC, u.id LIMIT @limit OFFSET @offset`
     )
-    .all(params);
-  res.json({ data: rows.map((r) => ({ ...r, roles: (r.roles || "").split(",").filter(Boolean), verified: Boolean(r.verified_at) })) });
+    .all({ ...params, limit, offset });
+  res.json({ data: rows.map((r) => ({ ...r, roles: (r.roles || "").split(",").filter(Boolean), verified: Boolean(r.verified_at) })), total, page: p, limit });
 });
 
 router.patch("/users/:id", (req, res) => {
@@ -160,14 +171,16 @@ router.patch("/users/:id", (req, res) => {
 
 router.get("/verifications", (req, res) => {
   const status = oneOf(req.query.status, ["pending", "approved", "rejected"]) || "pending";
+  const { limit, offset, page: p } = part(req, 300);
+  const total = db.prepare("SELECT COUNT(*) n FROM verification_requests v JOIN users u ON u.id = v.user_id WHERE v.status = ?").get(status).n;
   const rows = db
     .prepare(
       `SELECT v.*, u.name AS user_name, u.email AS user_email, o.name AS org_name FROM verification_requests v
        JOIN users u ON u.id = v.user_id LEFT JOIN organizations o ON o.id = v.organization_id
-       WHERE v.status = ? ORDER BY v.created_at ${status === "pending" ? "ASC" : "DESC"} LIMIT 300`
+       WHERE v.status = ? ORDER BY v.created_at ${status === "pending" ? "ASC" : "DESC"}, v.id LIMIT ? OFFSET ?`
     )
-    .all(status);
-  res.json({ data: rows.map((r) => ({ ...r, viewUrl: r.document_url ? signedUrl(r.document_url) : "", details: JSON.parse(r.details || "{}") })) });
+    .all(status, limit, offset);
+  res.json({ data: rows.map((r) => ({ ...r, viewUrl: r.document_url ? signedUrl(r.document_url) : "", details: JSON.parse(r.details || "{}") })), total, page: p, limit });
 });
 
 router.post("/verifications/:id", (req, res) => {
@@ -197,13 +210,15 @@ router.post("/verifications/:id", (req, res) => {
 
 router.get("/reports", (req, res) => {
   const status = oneOf(req.query.status, ["open", "resolved", "dismissed"]) || "open";
+  const { limit, offset, page: p } = part(req, 300);
+  const total = db.prepare("SELECT COUNT(*) n FROM property_reports r JOIN properties p ON p.id = r.property_id WHERE r.status = ?").get(status).n;
   const rows = db
     .prepare(
-      `SELECT r.*, p.title, p.slug, p.region, p.status AS property_status FROM property_reports r
-       JOIN properties p ON p.id = r.property_id WHERE r.status = ? ORDER BY r.created_at DESC LIMIT 300`
+      `SELECT r.*, p.title, p.slug, p.region, p.status AS property_status, (r.reporter_user_id IS NOT NULL) AS signed_in FROM property_reports r
+       JOIN properties p ON p.id = r.property_id WHERE r.status = ? ORDER BY r.created_at DESC, r.id LIMIT ? OFFSET ?`
     )
-    .all(status);
-  res.json({ data: rows });
+    .all(status, limit, offset);
+  res.json({ data: rows, total, page: p, limit });
 });
 
 router.patch("/reports/:id", (req, res) => {
@@ -216,6 +231,21 @@ router.patch("/reports/:id", (req, res) => {
   refreshListing(db.prepare("SELECT property_id FROM property_reports WHERE id = ?").get(req.params.id).property_id);
   audit(req, `report.${status}`, { entity: "report", entityId: req.params.id });
   res.json({ success: true });
+});
+
+// ---------------------------------------------------------------- deleted items (admins only, see lib/staff.js)
+
+router.get("/trash", (req, res) => {
+  const { limit, offset, page: p } = page(req);
+  const { rows, total } = listTrash({ limit, offset });
+  res.json({ data: rows, total, page: p, limit, keepDays: KEEP_DAYS });
+});
+
+router.post("/trash/:id/restore", (req, res) => {
+  const r = restoreFromTrash(req.params.id);
+  if (r.error) return res.status(r.status).json({ error: r.error });
+  audit(req, "trash.restored", { entity: r.item.kind, entityId: r.item.id });
+  res.json({ data: r.item });
 });
 
 // ---------------------------------------------------------------- audit log
@@ -250,15 +280,17 @@ router.get("/audit", (req, res) => {
   res.json({ data: rows.map((r) => ({ ...r, meta: JSON.parse(r.meta || "{}") })) });
 });
 
-router.get("/organizations", (_req, res) => {
+router.get("/organizations", (req, res) => {
+  const { limit, offset, page: p } = part(req, 500);
+  const total = db.prepare("SELECT COUNT(*) n FROM organizations WHERE deleted_at IS NULL").get().n;
   const rows = db
     .prepare(
       `SELECT o.*, (SELECT COUNT(*) FROM organization_members m WHERE m.organization_id = o.id AND m.status = 'active') AS members,
          (SELECT COUNT(*) FROM properties p WHERE p.organization_id = o.id AND p.deleted_at IS NULL) AS listings
-       FROM organizations o WHERE o.deleted_at IS NULL ORDER BY o.created_at DESC LIMIT 500`
+       FROM organizations o WHERE o.deleted_at IS NULL ORDER BY o.created_at DESC, o.id LIMIT ? OFFSET ?`
     )
-    .all();
-  res.json({ data: rows });
+    .all(limit, offset);
+  res.json({ data: rows, total, page: p, limit });
 });
 
 export default router;

@@ -10,6 +10,7 @@ import { notify } from "../lib/notify.js";
 import { PURPOSES, CATEGORIES, TYPES, FURNISHING, FACING, PROJECT_STATUSES, mapListing, missingForSubmit, fillAutoText } from "../lib/properties.js";
 import { readFields, fieldErrors, insertListing, updateListing, replaceMedia } from "../lib/listingWrite.js";
 import { page } from "./app/helpers.js";
+import { moveToTrash } from "../lib/trash.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -121,7 +122,7 @@ router.post("/:id/unpublish", (req, res) => {
 router.delete("/:id", (req, res) => {
   const p = load(req.params.id);
   if (!p) return res.status(404).json({ error: "Listing not found." });
-  db.prepare("UPDATE properties SET deleted_at = datetime('now'), status = 'Draft', updated_at = datetime('now') WHERE id = ?").run(p.id);
+  moveToTrash("properties", p.id, req.user.id);
   audit(req, "property.deleted", { entity: "property", entityId: p.id, meta: { by: "admin" } });
   res.json({ success: true });
 });
