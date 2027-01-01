@@ -865,3 +865,32 @@ test("a sale at a rent-like price or a title with another BHK is sent back to th
   assert.deepEqual(factProblems({ title: "2.5 BHK flat in Pune", purpose: "sale", price: 9e6, bhk: 2.5 }), []);
   assert.deepEqual(factProblems({ title: "Plot for sale in Nagpur", purpose: "sale", price: 2e6, bhk: null }), []);
 });
+
+// These two used to read everything again for each area and held up every other
+// request for 12 to 20 seconds.
+test("the area list and the map points stay quick with many areas", async () => {
+  const ins = db.prepare("INSERT INTO properties (id, title, location, city, state, locality, price, type, purpose, category, bhk, status, region, slug, moderation_status) VALUES (?, 'Flat', 'x', 'Pune', 'Maharashtra', ?, 15000, 'Apartment', ?, 'residential', ?, 'Active', 'India', ?, 'approved')");
+  const ids = [];
+  for (let i = 0; i < 400; i++) {
+    const id = `many-${i}`;
+    ids.push(id);
+    ins.run(id, i % 2 ? `Test Area ${i >> 1}` : `test area ${i >> 1}`, i % 2 ? "rent" : "sale", 1 + (i % 3), id);
+  }
+  try {
+    const pub = client();
+    let t = Date.now();
+    const list = await pub.call("GET", "/api/public/india/localities");
+    assert.ok(Date.now() - t < 1500, `area list took ${Date.now() - t} ms`);
+    const area = list.body.data.find((l) => l.slug === "test-area-7");
+    assert.equal(area.listings, 2);
+    const page = await pub.call("GET", "/api/public/india/localities/pune/test-area-7");
+    assert.deepEqual(area.combos, page.body.data.combos);
+    assert.equal(area.combos.length, 2);
+    t = Date.now();
+    const all = await pub.call("GET", "/api/public/India/properties");
+    assert.ok(Date.now() - t < 3000, `listings took ${Date.now() - t} ms`);
+    assert.ok(all.body.data.filter((p) => p.id.startsWith("many-")).every((p) => p.point?.lat));
+  } finally {
+    for (const id of ids) db.prepare("DELETE FROM properties WHERE id = ?").run(id);
+  }
+});

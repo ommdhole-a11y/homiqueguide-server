@@ -17,7 +17,14 @@ export const km = (a, b, c, d) => {
 export const CITIES = JSON.parse(fs.readFileSync(path.join(dir, "cities.json"), "utf8")).map(([slug, name, state, lat, lon, pop, alt = []]) => ({ slug, name, state, lat, lon, pop, alt }));
 const bySlug = new Map(CITIES.map((c) => [c.slug, c]));
 const byName = new Map();
-for (const c of CITIES) for (const n of [c.name, ...c.alt]) if (!byName.has(placeSlug(n))) byName.set(placeSlug(n), c);
+const byStateName = new Map();
+for (const c of CITIES) {
+  const st = placeSlug(c.state);
+  for (const n of [c.name, ...c.alt].map(placeSlug)) {
+    if (!byName.has(n)) byName.set(n, c);
+    if (!byStateName.has(`${st}|${n}`)) byStateName.set(`${st}|${n}`, c);
+  }
+}
 
 export const cityBySlug = (slug) => bySlug.get(String(slug || "").toLowerCase()) || null;
 // "Bengaluru", "nagpur", "Delhi NCR"… With a state, a same-named town elsewhere is not picked.
@@ -25,8 +32,7 @@ export function findCity(name, state = "") {
   const s = placeSlug(name).replace(/-(city|ncr)$/, "");
   if (!s) return null;
   if (state) {
-    const st = placeSlug(state);
-    const hit = CITIES.find((c) => placeSlug(c.state) === st && (placeSlug(c.name) === s || c.alt.some((a) => placeSlug(a) === s)));
+    const hit = byStateName.get(`${placeSlug(state)}|${s}`);
     if (hit) return hit;
   }
   return byName.get(s) || bySlug.get(s) || null;
@@ -79,6 +85,24 @@ const parse = (l) => {
 };
 const norm = (s) => placeSlug(s).replace(/-/g, "");
 
+// Lines by area name and by PIN code. Made once: reading every post office again
+// for each new area held up all other requests for 20 seconds after a restart.
+let index = null;
+function indexed() {
+  if (index) return index;
+  index = { name: new Map(), pin: new Map() };
+  for (const l of places()) {
+    const n = norm(l.slice(0, l.indexOf("\t")));
+    const same = index.name.get(n);
+    if (same) same.push(l);
+    else index.name.set(n, [l]);
+    const pin = l.split("\t")[3];
+    if (pin && !index.pin.has(pin)) index.pin.set(pin, l);
+  }
+  return index;
+}
+const named = (n) => indexed().name.get(n) || [];
+
 // Areas whose name or PIN code starts with the text, close to the city first.
 export function searchAreas(q, city = null, limit = 10) {
   const s = norm(q);
@@ -110,7 +134,7 @@ export function placeOf(name, state = "") {
   const key = `${placeSlug(name)}|${placeSlug(state)}`;
   if (!towns.has(key)) {
     if (towns.size > 5000) towns.clear();
-    const l = places().find((x) => norm(x.slice(0, x.indexOf("\t"))) === norm(name) && (!state || placeSlug(parse(x).state) === placeSlug(state)));
+    const l = named(norm(name)).find((x) => (!state || placeSlug(parse(x).state) === placeSlug(state)));
     const p = l && parse(l);
     towns.set(key, p ? { slug: "", name: p.name, state: p.state, lat: p.lat, lon: p.lon, pop: 0, alt: [] } : null);
   }
@@ -125,15 +149,14 @@ export function locate({ city, state, locality, pincode }) {
   const wanted = norm(locality);
   if (wanted.length > 2 && c) {
     let best = 45;
-    for (const l of places()) {
-      if (norm(l.slice(0, l.indexOf("\t"))) !== wanted) continue;
+    for (const l of named(wanted)) {
       const p = parse(l);
       const d = km(c.lat, c.lon, p.lat, p.lon);
       if (d < best) (best = d), (hit = { lat: p.lat, lon: p.lon, level: "area" });
     }
   }
   if (!hit && /^\d{6}$/.test(pincode || "")) {
-    const l = places().find((x) => x.includes(`\t${pincode}\t`));
+    const l = indexed().pin.get(pincode);
     if (l) { const p = parse(l); if (!c || km(c.lat, c.lon, p.lat, p.lon) < 80) hit = { lat: p.lat, lon: p.lon, level: "pincode" }; }
   }
   if (!hit && c) hit = { lat: c.lat, lon: c.lon, level: "city" };

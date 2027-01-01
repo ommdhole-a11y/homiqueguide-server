@@ -10,6 +10,7 @@ import { median, areaSqft, MIN_SAMPLES } from "./fairPrice.js";
 
 export const INDEX_MIN = 5; // pages with fewer live listings are noindex
 const LIVE = "status = 'Active' AND paused = 0 AND deleted_at IS NULL AND region = 'India' AND locality <> '' AND city <> ''";
+const ORDER = "ORDER BY (featured_until IS NOT NULL AND featured_until > datetime('now')) DESC, trust_score DESC, updated_at DESC";
 const UA = "HomiqueGuide/1.0 (+https://homiqueguide.com)";
 const KINDS = {
   school: '["amenity"="school"]', hospital: '["amenity"~"^(hospital|clinic)$"]', metro: '["railway"="station"]', park: '["leisure"="park"]', market: '["shop"~"^(supermarket|mall)$"]', bank: '["amenity"="bank"]',
@@ -17,11 +18,10 @@ const KINDS = {
 
 export function localities() {
   const map = new Map();
-  for (const r of db.prepare(`SELECT city, locality, MAX(updated_at) u FROM properties WHERE ${LIVE} GROUP BY city COLLATE NOCASE, locality COLLATE NOCASE`).all()) {
-    const n = db.prepare(`SELECT COUNT(*) n FROM properties WHERE ${LIVE} AND city = ? COLLATE NOCASE AND locality = ? COLLATE NOCASE`).get(r.city, r.locality).n;
+  for (const r of db.prepare(`SELECT city, locality, MAX(updated_at) u, COUNT(*) n FROM properties WHERE ${LIVE} GROUP BY city COLLATE NOCASE, locality COLLATE NOCASE`).all()) {
     const key = `${seoSlug(r.city)}/${seoSlug(r.locality)}`;
     const old = map.get(key);
-    map.set(key, { city: old?.city || r.city, locality: old?.locality || r.locality, citySlug: seoSlug(r.city), slug: seoSlug(r.locality), listings: (old?.listings || 0) + n, updatedAt: r.u });
+    map.set(key, { city: old?.city || r.city, locality: old?.locality || r.locality, citySlug: seoSlug(r.city), slug: seoSlug(r.locality), listings: (old?.listings || 0) + r.n, updatedAt: r.u });
   }
   return [...map.values()].sort((a, b) => b.listings - a.listings);
 }
@@ -34,10 +34,21 @@ export function combos(rows) {
   return Object.entries(n).map(([slug, listings]) => ({ slug, listings, label: slug.replace(/^(\d+)-bhk-for-(\w+)$/, (_, b, w) => `${b} BHK for ${w}`) }));
 }
 
+// Every locality with its combinations, from one read of the listings.
+export function localitiesWithCombos() {
+  const rows = new Map();
+  for (const p of db.prepare(`SELECT city, locality, category, bhk, purpose FROM properties WHERE ${LIVE} ${ORDER}`).all()) {
+    const key = `${seoSlug(p.city)}/${seoSlug(p.locality)}`;
+    if (!rows.has(key)) rows.set(key, []);
+    rows.get(key).push(p);
+  }
+  return localities().map((l) => ({ ...l, combos: combos(rows.get(`${l.citySlug}/${l.slug}`) || []) }));
+}
+
 export function findLocality(citySlug, slug, combo = "") {
   const loc = localities().find((l) => l.citySlug === citySlug && l.slug === slug);
   if (!loc) return null;
-  const all = db.prepare(`SELECT * FROM properties WHERE ${LIVE} ORDER BY (featured_until IS NOT NULL AND featured_until > datetime('now')) DESC, trust_score DESC, updated_at DESC`).all()
+  const all = db.prepare(`SELECT * FROM properties WHERE ${LIVE} ${ORDER}`).all()
     .filter((p) => seoSlug(p.city) === citySlug && seoSlug(p.locality) === slug);
   const rows = combo ? all.filter((p) => comboOf(p) === combo) : all;
   if (!rows.length) return null;

@@ -11,7 +11,7 @@ import { chat, DISCLAIMER } from "../lib/assistant.js";
 import { fairPrice } from "../lib/fairPrice.js";
 import { trustOf } from "../lib/trust/index.js";
 import { openSlots } from "../lib/visits.js";
-import { localities, findLocality } from "../lib/locality.js";
+import { localitiesWithCombos, findLocality } from "../lib/locality.js";
 import { answer } from "../lib/brochure.js";
 import { getConfig } from "../lib/config.js";
 import { run, takeDaily, aiAvailable } from "../lib/ai/router.js";
@@ -82,7 +82,7 @@ router.post("/india/properties/:slug/ask", loadAccount, async (req, res) => {
 
 // ------------------------------------------------ localities
 
-router.get("/india/localities", (_req, res) => res.json({ data: localities().map((l) => ({ ...l, combos: findLocality(l.citySlug, l.slug)?.combos || [] })) }));
+router.get("/india/localities", (_req, res) => res.json({ data: localitiesWithCombos() }));
 router.get("/india/localities/:city/:slug", (req, res) => {
   const d = findLocality(req.params.city, req.params.slug, String(req.query.combo || ""));
   if (!d) return res.status(404).json({ error: "Locality not found." });
