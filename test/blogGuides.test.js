@@ -10,6 +10,8 @@ const { default: db } = await import("../src/db.js");
 const { publicPostList, cleanHtml } = await import("../src/routes/blog.js");
 const { SITE_GUIDES } = await import("../src/seed/siteGuides.js");
 const { BLOG_BATCH_1 } = await import("../src/seed/blogBatch1.js");
+const { BLOG_BATCH_2 } = await import("../src/seed/blogBatch2.js");
+const REWRITTEN = [...BLOG_BATCH_1, ...BLOG_BATCH_2];
 const { withoutSourceLinks } = await import("../src/lib/sourceLinks.js");
 
 test("UK and US guides are in the database, complete and published", () => {
@@ -21,7 +23,7 @@ test("UK and US guides are in the database, complete and published", () => {
       assert.ok(p, g.slug);
       assert.equal(p.category, g.category);
       assert.equal(p.date, g.date);
-      if (BLOG_BATCH_1.some((b) => b.region === region && b.slug === g.slug)) continue;
+      if (REWRITTEN.some((b) => b.region === region && b.slug === g.slug)) continue;
       assert.equal(p.updatedAt.slice(0, 10), g.updated);
       assert.equal(p.faqs.length, g.faqs.length);
       const text = (h) => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
@@ -33,7 +35,9 @@ test("UK and US guides are in the database, complete and published", () => {
 
 test("rewritten guides keep the blog rules and lose nothing when saved", () => {
   assert.equal(BLOG_BATCH_1.length, 10);
-  for (const b of BLOG_BATCH_1) {
+  assert.equal(BLOG_BATCH_2.length, 23);
+  assert.equal(new Set(REWRITTEN.map((b) => `${b.region}/${b.slug}`)).size, 33);
+  for (const b of REWRITTEN) {
     assert.ok(b.metaTitle.length >= 50 && b.metaTitle.length <= 60, b.slug);
     assert.ok(b.metaDescription.length >= 140 && b.metaDescription.length <= 160, b.slug);
     const words = [b.title, b.excerpt, b.metaTitle, b.metaDescription, b.content.replace(/<[^>]+>/g, " "), ...b.faqs.flatMap((x) => [x.q, x.a])].join(" ");
@@ -41,7 +45,8 @@ test("rewritten guides keep the blog rules and lose nothing when saved", () => {
     const squash = (h) => h.replace(/\s+/g, " ").replace(/&amp;/g, "&");
     assert.equal(squash(cleanHtml(b.content)), squash(b.content), b.slug);
     const row = db.prepare("SELECT * FROM blog_posts WHERE region = ? AND slug = ?").get(b.region, b.slug);
-    if (b.region !== "India") assert.ok(row, b.slug);
+    // Posts written in the admin panel exist only in the live database, so only the seeded guides must be here.
+    if (SITE_GUIDES.some((g) => g.region === b.region && g.slug === b.slug)) assert.ok(row, b.slug);
     if (row) assert.deepEqual([row.title, row.meta_title, row.meta_description, row.category], [b.title, b.metaTitle, b.metaDescription, b.category]);
   }
 });
