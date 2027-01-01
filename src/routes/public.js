@@ -16,6 +16,7 @@ import { shareImage } from "../lib/shareImage.js";
 import { notify } from "../lib/notify.js";
 import { refreshListing } from "../lib/trust/index.js";
 import { publicPostList, publicPost, CATEGORIES_BY_REGION } from "./blog.js";
+import { withoutSample, isSampleFaq, isSampleSeo } from "../lib/demoText.js";
 import { publicNewsList, publicNews, NEWS_CATEGORIES } from "./news.js";
 
 const router = Router();
@@ -56,7 +57,7 @@ router.get("/:region/faqs", requireRegion, (req, res) => {
   const rows = db
     .prepare("SELECT * FROM faqs WHERE region = ? ORDER BY category, question")
     .all(req.region);
-  res.json({ data: rows.map(mapFaq) });
+  res.json({ data: rows.filter((r) => !isSampleFaq(r)).map(mapFaq) });
 });
 
 // Active banners grouped by placement: { hero: [...], buy: [...], ... }
@@ -74,15 +75,17 @@ router.get("/:region/banners", requireRegion, (req, res) => {
 
 router.get("/:region/seo-pages", requireRegion, (req, res) => {
   const rows = db
-    .prepare("SELECT * FROM seo_pages WHERE region = ? ORDER BY page_type")
+    .prepare("SELECT * FROM seo_pages WHERE region = ? ORDER BY page_type, updated_at DESC")
     .all(req.region);
-  res.json({ data: rows.map(mapSeoPage) });
+  res.json({ data: rows.filter((r) => !isSampleSeo(r)).map(mapSeoPage) });
 });
 
 router.get("/:region/settings", requireRegion, (req, res) => {
   const row = db.prepare("SELECT * FROM settings WHERE region = ?").get(req.region);
   if (!row) return res.status(404).json({ error: "Settings not found." });
-  res.json({ data: mapSettings(row) });
+  const data = mapSettings(row);
+  for (const key of ["email", "phone", "address"]) data[key] = withoutSample(data[key]);
+  res.json({ data });
 });
 
 const limitLead = rateLimit({ name: "public-lead", limit: 20, windowMs: 60 * 60_000 });

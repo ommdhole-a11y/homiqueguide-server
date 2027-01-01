@@ -170,3 +170,13 @@ test("deleted banners keep their picture for 90 days", async () => {
   await optimizeUploads();
   assert.ok(!fs.existsSync(pic));
 });
+
+test("sample contact details and questions never reach the UK and US sites", async () => {
+  db.prepare("INSERT OR REPLACE INTO settings (region, site_name, email, phone, address) VALUES ('UK', 'UK', 'hello@homiqueguide.co.uk', '+44 20 7123 4567', '1 High Street')").run();
+  const faq = db.prepare("INSERT INTO faqs (id, question, answer, category, region) VALUES (?, ?, ?, 'General', 'UK')");
+  faq.run("sample", "Are rental agreements legally binding in the UK?", "Yes, Assured Shorthold Tenancy (AST) agreements are legally binding.");
+  faq.run("real", "Are rental agreements legally binding in the UK?", "Our own answer.");
+  const { data } = (await call("GET", "/api/public/uk/settings")).body;
+  assert.deepEqual([data.email, data.phone, data.address], ["", "", "1 High Street"]);
+  assert.deepEqual((await call("GET", "/api/public/uk/faqs")).body.data.map((f) => f.id), ["real"]);
+});
