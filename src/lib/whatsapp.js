@@ -88,6 +88,23 @@ export const sendLink = (to, body, label, url, footer) => send(to, url ? {
   type: "interactive",
   interactive: { type: "cta_url", body: { text: cut(body, 1024) }, footer: { text: footer }, action: { name: "cta_url", parameters: { display_text: cut(label, 20), url } } },
 } : { type: "text", text: { body: `${body}\n\n${footer}`, preview_url: false } });
+// A PDF with a text under it. Free inside an open chat.
+export async function sendPdf(to, pdf, filename, caption) {
+  if (!waReady() || waSent() >= waLimits().hard) return false;
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", "application/pdf");
+  form.append("file", new Blob([pdf], { type: "application/pdf" }), filename);
+  try {
+    const r = await fetch(graph(`${env("WA_PHONE_ID")}/media`), { method: "POST", headers: { Authorization: `Bearer ${env("WA_TOKEN")}` }, body: form, signal: AbortSignal.timeout(20_000) });
+    const { id } = await r.json().catch(() => ({}));
+    if (!r.ok || !id) throw new Error(`HTTP ${r.status}`);
+    return send(to, { type: "document", document: { id, filename, caption: cut(caption, 1024) } });
+  } catch (e) {
+    console.error("WhatsApp file upload failed:", e.message);
+    return false;
+  }
+}
 // A list of up to ten choices: [[id, label, small text]].
 export const sendList = (to, body, button, rows) => send(to, {
   type: "interactive",

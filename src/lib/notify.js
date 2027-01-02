@@ -28,10 +28,10 @@ export function wantsEmail(userId, kind) {
   return row ? Boolean(row.email) : true;
 }
 
-export function notify(userId, kind, title, body = "", link = "") {
+export function notify(userId, kind, title, body = "", link = "", { email = true } = {}) {
   if (!userId) return;
   insert.run(userId, kind, String(title).slice(0, 200), String(body).slice(0, 1000), link);
-  if (!(emailConfigured() || emailIsDevMode()) || !wantsEmail(userId, kind)) return;
+  if (!email || !(emailConfigured() || emailIsDevMode()) || !wantsEmail(userId, kind)) return;
   const user = db.prepare("SELECT name, email FROM users WHERE id = ? AND deleted_at IS NULL").get(userId);
   if (!user?.email) return;
   const url = link ? `${dashboardUrl()}${link}` : dashboardUrl();

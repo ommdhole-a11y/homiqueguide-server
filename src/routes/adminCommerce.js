@@ -9,7 +9,7 @@ import { getConfig } from "../lib/config.js";
 import { AUDIENCES, activate, getPlan, leadsDelivered, mapPlan, refreshFeatured, setPromotion } from "../lib/plans.js";
 import { OrderError, getOrder, mapOrder, refundOrder, salesBlockers, settleUpi } from "../lib/commerce.js";
 import { PROVIDERS } from "../lib/payments.js";
-import { invoicePdf } from "../lib/invoicePdf.js";
+import { invoiceFile, invoicePdf } from "../lib/invoicePdf.js";
 import { addActivity } from "../lib/leads.js";
 
 const router = Router();
@@ -110,11 +110,15 @@ router.post("/orders/:id", async (req, res, next) => {
   audit(req, `order.${action}`, { entity: "order", entityId: o.id, meta: { note, amount: req.body?.amount, reference: clip(req.body?.reference, 40) } });
   res.json({ data: mapOrder(getOrder(o.id)) });
 });
-router.get("/orders/:id/invoice.pdf", (req, res) => {
+router.get("/orders/:id/invoice.pdf", async (req, res, next) => {
   const inv = db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(req.params.id);
   if (!inv) return bad(res, "Receipt not found.", 404);
-  res.set({ "Content-Type": "application/pdf", "Cache-Control": "private, no-store" });
-  invoicePdf(inv).pipe(res);
+  try {
+    const pdf = await invoicePdf(inv);
+    res.set({ "Content-Type": "application/pdf", "Cache-Control": "private, no-store", "Content-Disposition": `inline; filename="${invoiceFile(inv)}"` }).send(pdf);
+  } catch (e) {
+    next(e);
+  }
 });
 
 // ------------------------------------------------ running packages and their leads

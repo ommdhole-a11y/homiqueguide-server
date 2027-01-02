@@ -439,6 +439,27 @@ test("receipts: tax split by state, numbers in order, only for the buyer, never 
   assert.equal((await admin("GET", `/api/admin/orders/${a.id}/invoice.pdf`)).status, 200);
 });
 
+test("receipt goes out once by email with the PDF, and to WhatsApp only when asked", async () => {
+  const c = await signup("agent");
+  const mails = () => db.prepare("SELECT to_email FROM mail_log WHERE subject LIKE 'Payment received, receipt%' ORDER BY id").all().map((m) => m.to_email);
+  const n = mails().length;
+  const a = await bought(c, "agent_starter_plan", { billing: { ...billing, email: "office@test.dev", whatsapp: true } });
+  await new Promise((r) => setTimeout(r, 400));
+  settle(getOrder(a.id), { id: db.prepare("SELECT provider_payment_id id FROM payments WHERE order_id = ?").get(a.id).id, amount: getOrder(a.id).total_paise, currency: "INR", method: "test", status: "captured" });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(mails().length - n, 2, "billing address and account, each once");
+  assert.ok(mails().includes("office@test.dev"));
+  const queued = (id) => db.prepare("SELECT COUNT(*) n FROM wa_outbox WHERE kind = 'receipt' AND ref = ?").get(id).n;
+  assert.equal(queued(a.id), 1);
+  const b = await bought(c, "agent_growth");
+  assert.equal(queued(b.id), 0);
+  const { invoicePdf, inWords } = await import("../src/lib/invoicePdf.js");
+  const inv = db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(a.id);
+  assert.ok(JSON.parse(inv.data).payment.id);
+  assert.equal((await invoicePdf(inv)).subarray(0, 5).toString(), "%PDF-");
+  assert.equal(inWords(12345650), "One lakh twenty three thousand four hundred fifty six rupees and fifty paise only");
+});
+
 test("refund: never more than paid, a refusal can be retried, silence blocks, full ends the package", async () => {
   const c = await signup("agent");
   const o = await bought(c, "agent_starter_plan");

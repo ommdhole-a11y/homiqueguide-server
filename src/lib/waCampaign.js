@@ -10,7 +10,8 @@ import db from "../db.js";
 import { getConfig } from "./config.js";
 import { inr } from "./alerts.js";
 import { cleanString, normalizePhone } from "./validate.js";
-import { SITE, DASH, waReady, waSent, waLimits, chatOpen, sendLink, sendTemplate, graphCall } from "./whatsapp.js";
+import { invoiceFile, invoicePdf } from "./invoicePdf.js";
+import { SITE, DASH, waReady, waSent, waLimits, chatOpen, sendLink, sendPdf, sendTemplate, graphCall } from "./whatsapp.js";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -29,6 +30,12 @@ export const freeMode = () => getConfig("wa_auto").mode !== "paid";
 // {{1}} is always the first name. Meta does not allow a variable at either end.
 const week = (body, label, url, who = "all") => ({ body, url: [label, url], who, weekly: true });
 export const TEMPLATES = () => ({
+  // About the person's own purchase, so it is not marketing and has no STOP button.
+  hg_receipt: {
+    utility: true,
+    body: "Namaste {{1}}, aapka payment mil gaya hai. Dhanyavaad!\n\nPackage: {{2}}\nAmount: {{3}}\nReceipt: {{4}}\n\nApni receipt neeche ke button se download kijiye. Koi sawaal ho to isi chat mein likhiye.",
+    url: ["Receipt dekhiye", `${DASH()}/orders/{{1}}`], example: ["Rahul", "Premium", "₹24,999", "HQR/26-27/000012", "abc123"],
+  },
   hg_welcome: {
     body: "Namaste {{1}}, HomiqueGuide mein aapka swagat hai!\n\nAapka account ban gaya hai. Ab aap ghar dhoondh sakte hain, ya apni property free mein list kar sakte hain.\n\nKoi bhi sawaal ho to isi chat mein likhiye, hamara assistant turant madad karega.",
     url: ["Account kholiye", `${DASH()}/`], menu: true,
@@ -63,14 +70,14 @@ function toMeta(name, t) {
   const ex = t.example || ["Rahul"];
   const [label, url] = t.url || [];
   return {
-    name, language: "en", category: "MARKETING",
+    name, language: "en", category: t.utility ? "UTILITY" : "MARKETING",
     components: [
       { type: "BODY", text: t.body, ...(n ? { example: { body_text: [ex.slice(0, n)] } } : {}) },
-      { type: "FOOTER", text: FOOTER },
+      { type: "FOOTER", text: t.utility ? "HomiqueGuide" : FOOTER },
       { type: "BUTTONS", buttons: [
         ...(url ? [{ type: "URL", text: label, url, ...(vars(url) ? { example: [url.replace("{{1}}", ex[n])] } : {}) }] : []),
         ...(t.menu ? [{ type: "QUICK_REPLY", text: "Menu" }] : []),
-        { type: "QUICK_REPLY", text: STOP_LABEL },
+        ...(t.utility ? [] : [{ type: "QUICK_REPLY", text: STOP_LABEL }]),
       ] },
     ],
   };
@@ -171,14 +178,20 @@ export const openedPackage = (userId, code) => db.prepare("INSERT INTO package_i
 
 // ------------------------------------------------ the queue
 
-const RANK = { welcome: 0, listing: 1, package: 2, nearby: 3, campaign: 4, weekly: 5 };
-const LIFE = { welcome: 2 * DAY, listing: 2 * DAY, package: 2 * DAY, nearby: DAY, weekly: 10 * HOUR, campaign: 30 * DAY };
+const RANK = { receipt: 0, welcome: 0, listing: 1, package: 2, nearby: 3, campaign: 4, weekly: 5 };
+const LIFE = { receipt: 2 * DAY, welcome: 2 * DAY, listing: 2 * DAY, package: 2 * DAY, nearby: DAY, weekly: 10 * HOUR, campaign: 30 * DAY };
 // One message per kind, person and reason, ever.
 export const queue = (kind, phone, ref, template, params, url = "", campaign = null) => indian(phone)
   ? db.prepare("INSERT OR IGNORE INTO wa_outbox (kind, rank, phone, ref, template, params, url, campaign_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(kind, RANK[kind], phone, ref, template, JSON.stringify(params), url, campaign, iso(), iso(Date.now() + LIFE[kind])).changes : 0;
 
 export function welcomeWhatsApp(user) {
   if (getConfig("wa_auto").welcome && user?.phone && optedIn(user.phone)) queue("welcome", user.phone, "account", "hg_welcome", [first(user.name)]);
+}
+
+// The buyer asked for it at checkout. STOP still wins.
+export function receiptWhatsApp({ orderId, phone, name, plan, amount, number }) {
+  if (!getConfig("wa_auto").receipt || db.prepare("SELECT 1 FROM wa_optin WHERE phone = ? AND opted_out_at IS NOT NULL").get(phone)) return;
+  queue("receipt", phone, orderId, "hg_receipt", [first(name), line(plan, 60), amount, number], orderId);
 }
 
 // Members who agreed. on: how they join to the table before.
@@ -272,6 +285,41 @@ const quiet = (phone, kind, now) => {
   return !c.step && (kind === "welcome" || now - Date.parse(c.last_in_at) > 10 * 60_000);
 };
 
+// Receipts go at any hour and outside the "one message a day" rule. In an open chat the
+// PDF itself goes, free. Otherwise the approved template, which Meta charges for: only when
+// staff allowed that, and inside the same limits.
+export async function sendReceipts(now = Date.now(), batch = 20) {
+  const cfg = getConfig("wa_auto");
+  if (!cfg.receipt) return;
+  const paid = (cfg.mode === "paid" || cfg.receiptPaid) && health().ready && templates().hg_receipt?.status === "APPROVED";
+  const rows = db.prepare("SELECT * FROM wa_outbox WHERE kind = 'receipt' AND status = 'queued' AND expires_at > ? ORDER BY id").all(iso(now));
+  const done = db.prepare("UPDATE wa_outbox SET status = CASE WHEN status = 'sending' THEN ? ELSE status END, error = ?, wamid = ? WHERE id = ?");
+  let n = 0;
+  for (const m of rows) {
+    if (n >= batch) break;
+    const open = chatOpen(m.phone, now);
+    const use = paidUse(now);
+    if (open ? waSent() >= waLimits().hard : !paid || use.day >= cfg.dailyMax || use.month >= cfg.monthlyMax) continue;
+    const inv = db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(m.ref);
+    if (!inv) continue;
+    const pdf = open && (await invoicePdf(inv));
+    // Marked first: after a crash it is never sent twice.
+    if (!db.prepare("UPDATE wa_outbox SET status = 'sending', sent_at = ? WHERE id = ? AND status = 'queued'").run(iso(now), m.id).changes) continue;
+    n++;
+    const params = JSON.parse(m.params);
+    let r;
+    if (open) {
+      const id = await sendPdf(m.phone, pdf, invoiceFile(inv), fill(TEMPLATES().hg_receipt.body, params).replace("Apni receipt neeche ke button se download kijiye.", "Receipt is message ke saath hai."));
+      r = id ? { id: String(id) } : { error: "Could not be sent" };
+    } else r = await sendTemplate(m.phone, m.template, params, m.url);
+    if (r.id) done.run("sent", "", r.id, m.id);
+    else if (r.code === PAYMENT || SLOW_DOWN.includes(r.code)) {
+      db.prepare("UPDATE wa_outbox SET status = 'queued', sent_at = NULL, error = ? WHERE id = ?").run(r.error, m.id);
+      break;
+    } else done.run("failed", r.error, "", m.id);
+  }
+}
+
 const PAYMENT = 131042;
 const SLOW_DOWN = [4, 80007, 130429, 131048, 131056, 133016];
 export async function sendDue(now = Date.now(), batch = 20) {
@@ -283,7 +331,7 @@ export async function sendDue(now = Date.now(), batch = 20) {
   const awake = hour >= 9 && hour < 20;
   const known = templates();
   let sent = 0;
-  const waiting = db.prepare("SELECT * FROM wa_outbox WHERE status = 'queued' ORDER BY rank, id").iterate();
+  const waiting = db.prepare("SELECT * FROM wa_outbox WHERE status = 'queued' AND kind <> 'receipt' ORDER BY rank, id").iterate();
   const rows = [];
   // The welcome may go at any hour: the person signed up a minute ago.
   for (const m of waiting) {
@@ -291,7 +339,7 @@ export async function sendDue(now = Date.now(), batch = 20) {
     if ((!awake && m.kind !== "welcome") || (free ? !chatOpen(m.phone, now) || !quiet(m.phone, m.kind, now) : known[m.template]?.status !== "APPROVED") || (m.kind in cfg && !cfg[m.kind])) continue;
     if (db.prepare("SELECT 1 FROM wa_contacts WHERE phone = ? AND human_until > ?").get(m.phone, iso(now))) continue; // the owner is chatting
     if (m.kind !== "welcome") {
-      const mine = (since) => db.prepare(`SELECT COUNT(*) n FROM wa_outbox WHERE phone = ? AND kind <> 'welcome' AND status IN ${SENT} AND sent_at > ?`).get(m.phone, iso(now - since)).n;
+      const mine = (since) => db.prepare(`SELECT COUNT(*) n FROM wa_outbox WHERE phone = ? AND kind NOT IN ('welcome','receipt') AND status IN ${SENT} AND sent_at > ?`).get(m.phone, iso(now - since)).n;
       if (mine(20 * HOUR) >= 1 || mine(7 * DAY) >= 4 || rows.some((r) => r.phone === m.phone)) continue;
     }
     rows.push(m);
@@ -343,6 +391,7 @@ export async function runWhatsApp(now = Date.now()) {
       synced = now;
       await syncMeta().catch((e) => console.error("WhatsApp status check failed:", e.message));
     }
+    await sendReceipts(now);
     const cfg = getConfig("wa_auto");
     if (cfg.listing) queueListings(now);
     if (cfg.package) queuePackages(now);

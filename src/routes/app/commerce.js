@@ -9,7 +9,7 @@ import { audiencesOf, featuredAllowance, featuredUsed, getPlan, hasEntitlement, 
 import { OrderError, canBuy, checkOrder, createOrder, getOrder, mapOrder, quote, readBilling, settle, submitUtr } from "../../lib/commerce.js";
 import { PROVIDERS, PaymentError, readyProviders } from "../../lib/payments.js";
 import { recommendFor } from "../../lib/recommend.js";
-import { invoicePdf } from "../../lib/invoicePdf.js";
+import { invoiceFile, invoicePdf } from "../../lib/invoicePdf.js";
 import { getConfig } from "../../lib/config.js";
 import { emailConfigured, sendPaymentToCheck } from "../../services/email.js";
 import { openedPackage } from "../../lib/waCampaign.js";
@@ -154,12 +154,11 @@ router.post("/orders/:id/utr", loadOrder, safe(async (req, res) => {
   if (emailConfigured()) sendPaymentToCheck({ number: sent.number, plan: sent.plan.name, amount: sent.total, utr: String(req.body.utr).trim().toUpperCase() }).catch((e) => console.error("Payment alert failed:", e.message));
   res.json({ data: mapOrder(getOrder(req.order.id)) });
 }));
-router.get("/orders/:id/invoice.pdf", loadOrder, (req, res) => {
+router.get("/orders/:id/invoice.pdf", loadOrder, safe(async (req, res) => {
   const inv = db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(req.order.id);
   if (!inv) return notFound(res, "Receipt");
-  res.set({ "Content-Type": "application/pdf", "Cache-Control": "private, no-store", "Content-Disposition": `attachment; filename="${inv.number.replace(/\//g, "-")}.pdf"` });
-  invoicePdf(inv).pipe(res);
-});
+  res.set({ "Content-Type": "application/pdf", "Cache-Control": "private, no-store", "Content-Disposition": `attachment; filename="${invoiceFile(inv)}"` }).send(await invoicePdf(inv));
+}));
 
 // ------------------------------------------------ suggestion after a listing
 

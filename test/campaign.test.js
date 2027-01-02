@@ -22,12 +22,14 @@ const PAID = { ...DEFAULTS.wa_auto, mode: "paid" };
 let server, base, token;
 const realFetch = globalThis.fetch;
 let sent = [];
+const uploads = [];
 let meta = {};
 let answer = null;
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status });
 globalThis.fetch = async (url, o) => {
   url = String(url);
   if (url.startsWith("http://127.0.0.1")) return realFetch(url, o);
+  if (url.endsWith("/media")) return uploads.push(o.body.get("file")), json({ id: "media1" });
   const body = o?.body ? JSON.parse(o.body) : null;
   if (url.endsWith("/messages")) {
     if (answer) return answer();
@@ -91,7 +93,8 @@ test("templates follow Meta's shape", () => {
     assert.ok(!/^\W*\{\{|\{\{\d\}\}\W*$/.test(body.text), `${name} starts or ends with a blank`);
     assert.equal(body.example?.body_text[0].length || 0, blanks.length, name);
     for (const b of buttons) assert.ok(b.text.length <= 25 && (!b.url || b.url.startsWith("https://")), name);
-    assert.ok(buttons.some((b) => b.text === w.STOP_LABEL), name);
+    assert.equal(buttons.some((b) => b.text === w.STOP_LABEL), name !== "hg_receipt", name);
+    assert.equal(t.category, name === "hg_receipt" ? "UTILITY" : "MARKETING", name);
   }
 });
 
@@ -290,6 +293,39 @@ test("free mode: nothing paid, only inside an open chat, bot replies kept", asyn
   assert.match(sent[0].interactive.body.text, /^Namaste Asha/);
   assert.equal(sent[1].interactive.action.parameters.url, `https://my.homiqueguide.com/properties/${typeof p === "string" ? p : p.id}`);
   assert.deepEqual([...statusOf("welcome"), ...statusOf("listing")], ["sent", "sent"]);
+});
+
+test("receipt: PDF in an open chat, paid message only when allowed, once, STOP respected", async () => {
+  setConfig("wa_auto", DEFAULTS.wa_auto);
+  const u = await signup("owner");
+  db.exec("DELETE FROM wa_outbox");
+  const bill = (id) => {
+    db.prepare("INSERT INTO orders (id, number, user_id, plan_code, snapshot, billing, list_paise, discount_paise, base_paise, tax_paise, total_paise, provider, status) VALUES (?, ?, ?, 'owner_boost', '{}', '{}', 100, 0, 100, 0, 100, 'test', 'paid')").run(id, `N-${id}`, u.id);
+    db.prepare("INSERT INTO invoices (id, number, order_id, data, issued_at) VALUES (?, ?, ?, ?, ?)").run(id, `HQR/26-27/${id}`, id, JSON.stringify({ title: "Payment receipt", order: `N-${id}`, seller: { name: "HQ" }, buyer: { name: "Asha" }, item: "Boost", list: 100, discount: 0, base: 100, total: 100, taxes: [] }), ago(0));
+    w.receiptWhatsApp({ orderId: id, phone: u.phone, name: "Asha Rao", plan: "Seller Boost", amount: "₹1", number: `HQR/26-27/${id}` });
+  };
+  bill("r1");
+  await w.sendDue(day);
+  await w.sendReceipts();
+  assert.equal(sent.length, 0, "chat closed in free mode: it waits");
+  db.prepare("INSERT INTO wa_contacts (phone, last_in_at) VALUES (?, ?)").run(u.phone, ago(1));
+  await w.sendReceipts();
+  await w.sendReceipts();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].document.filename, "HQR-26-27-r1.pdf");
+  assert.match(sent[0].document.caption, /^Namaste Asha,[\s\S]*Seller Boost[\s\S]*₹1\n/);
+  assert.equal(Buffer.from(await uploads[0].arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+  db.exec("DELETE FROM wa_contacts");
+  await w.syncMeta();
+  setConfig("wa_auto", { ...DEFAULTS.wa_auto, receiptPaid: true });
+  bill("r2");
+  await w.sendReceipts();
+  assert.equal(sent[1].template.name, "hg_receipt");
+  assert.equal(sent[1].template.components[1].parameters[0].text, "r2");
+  assert.deepEqual(statusOf("receipt"), ["sent", "sent"]);
+  w.optOut(u.phone);
+  bill("r3");
+  assert.equal(statusOf("receipt").length, 2, "STOP wins");
 });
 
 test("free mode: Excel numbers are sent by hand and remembered", async () => {

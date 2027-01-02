@@ -35,11 +35,11 @@ function getTransport() {
 const escape = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-function layout(title, bodyHtml) {
+function layout(title, bodyHtml, logo = "HomiqueGuide") {
   return `<!doctype html><html><body style="margin:0;background:#F7F8FC;font-family:Arial,sans-serif;color:#17172B">
   <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
   <table width="520" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:14px;border:1px solid #ECEAF5">
-  <tr><td style="padding:28px 32px 8px;font-size:20px;font-weight:700;color:#6633EC">HomiqueGuide</td></tr>
+  <tr><td style="padding:28px 32px 8px;font-size:20px;font-weight:700;color:#6633EC">${logo}</td></tr>
   <tr><td style="padding:8px 32px 28px;font-size:15px;line-height:1.6">
   <h1 style="font-size:20px;margin:0 0 12px">${escape(title)}</h1>${bodyHtml}</td></tr></table>
   <p style="font-size:12px;color:#74748A;margin-top:16px">You received this because of activity on your HomiqueGuide account.</p>
@@ -77,6 +77,18 @@ export async function sendEmail({ to, subject, text, html, attachments, logAs = 
   }
   note(to, logAs, "sent");
   return true;
+}
+
+// The receipt itself is attached, so the buyer has it without logging in.
+export function sendReceiptEmail({ to, name, plan, amount, order, number, link, file, pdf, logo }) {
+  const rows = [["Package", plan], ["Amount paid", amount], ["Receipt", number], ["Order", order]];
+  const text = `Hi ${name},\n\nThank you. We have received your payment.\n\n${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\nYour receipt is attached to this email. You can also see the order here:\n${link}\n\nNeed help? Write to contact@homiqueguide.com.`;
+  const html = layout("Payment received", `<p>Hi ${escape(name)},</p><p>Thank you. We have received your payment.</p>
+     <table cellpadding="0" cellspacing="0" style="margin:18px 0;background:#F5F2FE;border-radius:10px;width:100%">${rows.map(([k, v]) => `<tr><td style="padding:9px 16px;font-size:14px;color:#74748A">${k}</td><td align="right" style="padding:9px 16px;font-size:14px;font-weight:700">${escape(v)}</td></tr>`).join("")}</table>
+     <p>Your receipt is attached to this email.</p>
+     <p style="margin:24px 0"><a href="${escape(link)}" style="background:#6633EC;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700">View my order</a></p>
+     <p style="font-size:13px;color:#74748A">Need help? Write to contact@homiqueguide.com.</p>`, '<img src="cid:logo" alt="HomiqueGuide" width="140" style="display:block;border:0">');
+  return sendEmail({ to, subject: `Payment received, receipt ${number} | HomiqueGuide`, text, html, attachments: [{ filename: file, content: pdf, contentType: "application/pdf" }, { filename: "logo.png", content: logo, cid: "logo" }] });
 }
 
 // A UPI payment waits until staff compare it with the bank.

@@ -80,3 +80,11 @@ rules; an accepted report does not count towards the package.
 ## Tests
 
 `npm test` (the money rules are in `test/commerce.test.js`).
+
+## Receipts
+
+- `src/lib/invoicePdf.js` draws the PDF from the saved invoice. Fonts: `assets/fonts/dm-sans-*.ttf`, DM Sans with the rupee sign.
+- `src/lib/receipt.js` sends it once, when an order becomes paid: by email to the billing address and the account, with the PDF.
+- WhatsApp: only when the buyer ticked it at checkout and never after STOP. In an open chat the PDF goes free. Otherwise the
+  `hg_receipt` message (utility, Meta must approve it) goes with a link, and only when staff allow paid receipts in
+  Admin > WhatsApp. A receipt that could not go in 2 days expires. Nothing goes while `WA_TOKEN` is not set.

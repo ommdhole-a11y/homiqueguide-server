@@ -8,6 +8,7 @@ import { PROVIDERS, PaymentError, readyProviders } from "./payments.js";
 import { addSubscription, audiencesOf, endPromotions, mapPlan, needsProperty, refreshFeatured, startWaiting } from "./plans.js";
 import { notify } from "./notify.js";
 import { audit } from "./security.js";
+import { sendReceipt } from "./receipt.js";
 
 export class OrderError extends Error {
   constructor(message, status = 400, fields) { super(message); this.status = status; this.fields = fields; }
@@ -62,7 +63,7 @@ export function readBilling(b = {}, account) {
   const v = {
     name: cleanString(b.name || account.name, 100), email: normalizeEmail(b.email || account.email), phone: normalizePhone(b.phone || account.phone),
     businessName: cleanString(b.businessName, 120), address: cleanString(b.address, 250), city: cleanString(b.city, 80), state: cleanString(b.state, 60),
-    postalCode: cleanString(b.postalCode, 6), gstin: cleanString(b.gstin, 15).toUpperCase(),
+    postalCode: cleanString(b.postalCode, 6), gstin: cleanString(b.gstin, 15).toUpperCase(), whatsapp: b.whatsapp === true,
   };
   const f = {};
   if (v.name.length < 2) f.name = "Enter your name.";
@@ -153,14 +154,15 @@ export function settle(order, pay) {
       plan: { code: o.plan_code, duration_days: bought.durationDays, lead_min: bought.leadMin, lead_max: bought.leadMax, entitlements: JSON.stringify(bought.entitlements) },
     });
     if (bought.audience === "agent" && !audiencesOf(o.user_id).includes("agent")) db.prepare("INSERT OR IGNORE INTO user_roles (user_id, role) VALUES (?, 'agent')").run(o.user_id);
-    issueInvoice(o);
+    issueInvoice(o, pay);
     return "activated";
   })();
   if (result === "activated") {
     audit(null, "order.paid", { actorId: order.user_id, entity: "order", entityId: order.id, meta: { payment: pay.id, amount: pay.amount } });
     startWaiting();
     const o = getOrder(order.id);
-    notify(o.user_id, "package", `Payment received: ${JSON.parse(o.snapshot).plan.name}`, `Order ${o.number}. Your receipt is in Billing.`, `/orders/${o.id}`);
+    notify(o.user_id, "package", `Payment received: ${JSON.parse(o.snapshot).plan.name}`, `Order ${o.number}. Your receipt is in Billing and in your email.`, `/orders/${o.id}`, { email: false });
+    sendReceipt(o).catch((e) => console.error(`Receipt for ${o.number} could not be sent:`, e.message));
     return "paid";
   }
   return result;
@@ -223,7 +225,7 @@ export async function reconcile() {
 
 // ------------------------------------------------ invoice
 
-function issueInvoice(o) {
+function issueInvoice(o, pay) {
   const c = getConfig("commerce");
   const billing = JSON.parse(o.billing);
   const snap = JSON.parse(o.snapshot);
@@ -240,6 +242,7 @@ function issueInvoice(o) {
     item: `${snap.plan.name} package, ${snap.plan.durationDays} days${snap.propertyTitle ? ` (${snap.propertyTitle})` : ""}`, sac: taxInvoice ? c.sac : "",
     list: o.list_paise, discount: o.discount_paise, base: o.base_paise, rate: snap.gstRate, total: o.total_paise,
     taxes: !taxInvoice ? [] : sameState ? [["CGST", snap.gstRate / 2, o.tax_paise - half], ["SGST", snap.gstRate / 2, half]] : [["IGST", snap.gstRate, o.tax_paise]],
+    payment: { method: pay.method || "", id: o.total_paise ? pay.id : "" },
   };
   db.prepare("INSERT INTO invoices (id, number, order_id, data, issued_at) VALUES (?, ?, ?, ?, ?)").run(nanoid(), `${series}/${String(next(`invoice:${series}`)).padStart(6, "0")}`, o.id, JSON.stringify(data), nowIso());
 }

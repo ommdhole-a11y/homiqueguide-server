@@ -16,7 +16,7 @@ export const DEFAULTS = {
 
   // Messages we start on WhatsApp. free: only inside a chat the person opened in
   // the last 24 hours, which costs nothing. paid: any time, charged by Meta, up to both limits.
-  wa_auto: { mode: "free", welcome: true, listing: true, nearby: true, package: true, weekly: true, perWeek: 3, dailyMax: 200, monthlyMax: 1000 },
+  wa_auto: { mode: "free", receipt: true, receiptPaid: false, welcome: true, listing: true, nearby: true, package: true, weekly: true, perWeek: 3, dailyMax: 200, monthlyMax: 1000 },
 
   // Selling packages. Nothing can be bought until salesOpen is on and
   // salesBlockers() in lib/commerce.js finds nothing missing.
@@ -43,7 +43,9 @@ export function getConfig(key) {
   const row = db.prepare("SELECT value FROM app_config WHERE key = ?").get(key);
   if (!row) return DEFAULTS[key];
   try {
-    return JSON.parse(row.value);
+    const v = JSON.parse(row.value);
+    // Switches added later keep their default until staff save the page again.
+    return key === "wa_auto" ? { ...DEFAULTS.wa_auto, ...v } : v;
   } catch {
     return DEFAULTS[key];
   }
@@ -60,7 +62,7 @@ export function setConfig(key, value) {
   if (key === "bank_rates" && !(Array.isArray(value) && value.length && value.length <= 40 && value.every((b) => b?.bank && pct(b.rate) && b.rate > 0))) return "Each row needs a bank name and a rate.";
   if (key === "wa_auto") {
     const int = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
-    if (!value || !["free", "paid"].includes(value.mode) || ["welcome", "listing", "nearby", "package", "weekly"].some((k) => typeof value[k] !== "boolean") || !int(value.perWeek, 2, 3) || !int(value.dailyMax, 0, 100000) || !int(value.monthlyMax, 0, 1000000)) return "Check the numbers: 2 or 3 messages a week, and whole numbers for the limits.";
+    if (!value || !["free", "paid"].includes(value.mode) || ["receipt", "receiptPaid", "welcome", "listing", "nearby", "package", "weekly"].some((k) => typeof value[k] !== "boolean") || !int(value.perWeek, 2, 3) || !int(value.dailyMax, 0, 100000) || !int(value.monthlyMax, 0, 1000000)) return "Check the numbers: 2 or 3 messages a week, and whole numbers for the limits.";
   }
   if (key === "commerce") {
     const text = (v, n) => typeof v === "string" && v.length <= n;
