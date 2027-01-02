@@ -25,8 +25,9 @@ export async function readImage(url) {
   }
   const base = mediaBaseUrl();
   if (base && u.startsWith(`${base}/`)) {
+    const signal = AbortSignal.timeout(10_000); // for both tries together
     for (const candidate of [u.replace(/\.webp$/, "-1080.webp"), u]) {
-      const r = await fetch(candidate).catch(() => null);
+      const r = await fetch(candidate, { signal }).catch(() => null);
       if (r?.ok) return Buffer.from(await r.arrayBuffer());
     }
   }

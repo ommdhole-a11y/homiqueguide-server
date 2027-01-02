@@ -196,7 +196,7 @@ router.patch("/:id", requireAuth, (req, res) => {
   const nextStatus = status && STATUSES.includes(status) ? status : existing.status;
   const nextInterest = interest && INTERESTS.includes(interest) ? interest : existing.interest;
 
-  db.prepare("UPDATE leads SET status = ?, interest = ? WHERE id = ?").run(
+  db.prepare("UPDATE leads SET status = ?, interest = ?, updated_at = datetime('now') WHERE id = ?").run(
     nextStatus,
     nextInterest,
     req.params.id

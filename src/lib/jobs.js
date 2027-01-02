@@ -14,6 +14,7 @@ import { reconcile } from "./commerce.js";
 import { cleanFlows } from "./waBot.js";
 import { runIndexNow } from "./indexNow.js";
 import { emptyTrash } from "./trash.js";
+import { clearOldLeads } from "./oldLeads.js";
 
 export function rebuildAll() {
   rebuildStats();
@@ -37,6 +38,7 @@ const JOBS = {
     ["lead scores", scoreLeads], ["stale listings", staleListings], ["embeddings", () => embedListings(200)], ["localities", () => refreshAmenities()], ["summaries", () => refreshSummaries()],
     ["whatsapp chats", cleanFlows],
     ["deleted items", emptyTrash],
+    ["old enquiries", clearOldLeads],
     ["cleanup", () => db.exec("DELETE FROM ai_cache WHERE created_at < datetime('now','-30 days'); DELETE FROM mail_log WHERE created_at < datetime('now','-90 days'); DELETE FROM usage_limits WHERE day < date('now','-7 days'); DELETE FROM wa_messages WHERE created_at < datetime('now','-7 days'); DELETE FROM visit_slots WHERE visit_id IS NULL AND starts_at < datetime('now','-1 day'); DELETE FROM user_views WHERE last_at < date('now','-30 days'); DELETE FROM package_intents WHERE opened_at < date('now','-30 days');")],
   ],
   weekly: [["owner reports", weeklyReports]],

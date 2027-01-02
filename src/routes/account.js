@@ -650,6 +650,7 @@ router.get("/google/callback", limitAuth, async (req, res) => {
         redirect_uri: process.env.GOOGLE_REDIRECT_URI,
         grant_type: "authorization_code",
       }),
+      signal: AbortSignal.timeout(10_000),
     });
     const tokens = await tokenRes.json();
     if (!tokenRes.ok || !tokens.id_token) throw new Error(tokens.error || "no id_token");
