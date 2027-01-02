@@ -21,6 +21,9 @@ import { uploadsDir } from "../db.js";
 
 export const PUBLIC_SCOPES = ["properties", "banners", "blog"];
 
+// How long one save or delete at the image store may take.
+const limit = () => AbortSignal.timeout(20_000);
+
 const env = (k) => (process.env[k] || "").trim();
 
 // cloudinary://<api_key>:<api_secret>@<cloud_name>, as shown on the Cloudinary dashboard.
@@ -56,7 +59,7 @@ async function cloudinaryPut(key, body, contentType) {
   form.append("file", new Blob([body], { type: contentType }), key.split("/").pop());
   form.append("api_key", c.apiKey);
   for (const [k, v] of Object.entries(params)) form.append(k, String(v));
-  const r = await fetch(`https://api.cloudinary.com/v1_1/${c.cloud}/image/upload`, { method: "POST", body: form });
+  const r = await fetch(`https://api.cloudinary.com/v1_1/${c.cloud}/image/upload`, { method: "POST", body: form, signal: limit() });
   if (!r.ok) {
     const j = await r.json().catch(() => ({}));
     throw new Error(`Cloudinary upload failed (${r.status}): ${j.error?.message || "unknown error"}`);
@@ -68,7 +71,7 @@ async function cloudinaryRemove(keys) {
   const auth = "Basic " + Buffer.from(`${c.apiKey}:${c.apiSecret}`).toString("base64");
   for (let i = 0; i < keys.length; i += 100) {
     const q = new URLSearchParams([["invalidate", "true"], ...keys.slice(i, i + 100).map((k) => ["public_ids[]", publicId(k)])]);
-    const r = await fetch(`https://api.cloudinary.com/v1_1/${c.cloud}/resources/image/upload?${q}`, { method: "DELETE", headers: { Authorization: auth } });
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${c.cloud}/resources/image/upload?${q}`, { method: "DELETE", headers: { Authorization: auth }, signal: limit() });
     if (!r.ok) throw new Error(`Cloudinary delete failed (${r.status})`);
   }
 }
@@ -137,7 +140,8 @@ export async function putFile(key, body, contentType = "image/webp") {
         Body: body,
         ContentType: contentType,
         CacheControl: "public, max-age=31536000, immutable",
-      })
+      }),
+      { abortSignal: limit() }
     );
     return;
   }
@@ -157,7 +161,8 @@ export async function removeFiles(keys) {
         new DeleteObjectsCommand({
           Bucket: env("R2_BUCKET"),
           Delete: { Objects: list.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
-        })
+        }),
+        { abortSignal: limit() }
       );
     }
     return;

@@ -69,8 +69,8 @@ export async function saveAsWebp(input, { scope = "properties", id = nanoid(16),
   const written = [];
   try {
     for (const [k, data] of files) {
+      written.push(k); // first: a save that ran out of time may still have arrived
       await putFile(k, data);
-      written.push(k);
     }
   } catch (e) {
     removeFiles(written).catch(() => {});
@@ -128,7 +128,8 @@ router.post("/", requireAuth, (req, res) => {
       }
       const saved = scope === "document" ? await savePrivateWebp(req.file.buffer, req.user.id) : await saveAsWebp(req.file.buffer, { scope, by: req.user.id, ...named });
       res.status(201).json({ data: { ...saved, kind: "image", originalSize: req.file.size } });
-    } catch {
+    } catch (e) {
+      if (e.name === "TimeoutError" || e.name === "AbortError") return res.status(503).json({ error: "The image store is not answering. Please try again in a few minutes." });
       res.status(400).json({ error: "This image could not be processed. Please try another file." });
     }
   });

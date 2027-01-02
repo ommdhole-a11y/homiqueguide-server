@@ -7,6 +7,9 @@
 
 import { isProduction } from "../lib/security.js";
 
+// A code sent just before this runs out still works: it is saved before sending.
+const SMS_LIMIT = 10_000;
+
 const provider = () => (process.env.SMS_PROVIDER || "").toLowerCase();
 
 export function smsConfigured() {
@@ -42,6 +45,7 @@ export async function sendOtpSms(phone, code) {
       method: "POST",
       headers: { authkey: process.env.MSG91_AUTH_KEY, "Content-Type": "application/json" },
       body: "{}",
+      signal: AbortSignal.timeout(SMS_LIMIT),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok || body.type === "error") throw new Error(`MSG91 error: ${body.message || res.status}`);
@@ -59,6 +63,7 @@ export async function sendOtpSms(phone, code) {
         From: process.env.TWILIO_FROM,
         Body: `${code} is your HomiqueGuide verification code. It expires in 5 minutes. Do not share it.`,
       }),
+      signal: AbortSignal.timeout(SMS_LIMIT),
     });
     if (!res.ok) throw new Error(`Twilio error: ${res.status}`);
   }

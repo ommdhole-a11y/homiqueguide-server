@@ -27,6 +27,11 @@ function getTransport() {
       port,
       secure: port === 465,
       auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
+      connectionTimeout: 15_000,
+      greetingTimeout: 15_000,
+      // Silence after the mail was handed over. Kept long: giving up too early on a
+      // slow server could send the same mail twice.
+      socketTimeout: 120_000,
     });
   }
   return transport;
