@@ -29,7 +29,7 @@ const changesOf = (code) => planHistory.all(code).map((r) => ({ at: r.at, by: r.
   .filter((c) => c.before && c.after && JSON.stringify(c.before) !== JSON.stringify(c.after)).slice(0, 10).map(({ at, by, before, after }) => ({ at, by, before, after }));
 router.get("/plans", (_req, res) => res.json({
   data: db.prepare("SELECT * FROM plans WHERE audience <> 'partner' ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), blockers: p.price_paise > 0 ? salesBlockers(p) : [], history: changesOf(p.code) })),
-  providers: Object.keys(PROVIDERS).map((k) => ({ key: k, ready: PROVIDERS[k].ready() })),
+  providers: Object.keys(PROVIDERS).map((k) => ({ key: k, ready: PROVIDERS[k].ready(), mode: PROVIDERS[k].mode?.() || "" })),
 }));
 const FLAGS = ["ai_lead_score", "crm_export", "project_qa", "landing_page"];
 const PROMOS = ["featured", "badge", "priority", "campaign", "social"];

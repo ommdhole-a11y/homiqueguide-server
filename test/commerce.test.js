@@ -23,13 +23,15 @@ const jwt = (await import("jsonwebtoken")).default;
 const sharp = (await import("sharp")).default;
 
 // Razorpay is played by this table; nothing leaves the computer.
-const rzp = { orders: 0, payments: {}, refund: () => ({ id: "rfnd_" + crypto.randomUUID().slice(0, 8), status: "processed" }) };
+const rzp = { orders: 0, sent: [], payments: {}, refund: () => ({ id: "rfnd_" + crypto.randomUUID().slice(0, 8), status: "processed" }) };
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, o) => {
   const u = String(url);
   if (!u.startsWith("https://api.razorpay.com/v1")) return realFetch(url, o);
   const at = u.slice(27);
   const json = (b, status = 200) => new Response(JSON.stringify(b), { status });
+  if (at.endsWith("/capture")) return json({ error: { description: "This payment has already been captured" } }, 400);
+  if (at === "/orders") rzp.sent.push(JSON.parse(o.body));
   if (at === "/orders") return json({ id: `order_${++rzp.orders}` });
   if (at.endsWith("/refund")) { const r = rzp.refund(JSON.parse(o.body)); return r.error ? json(r, r.status) : json(r); }
   if (at.startsWith("/orders/")) return json({ items: Object.values(rzp.payments).filter((p) => p.order_id === at.split("/")[2]) });
@@ -259,6 +261,109 @@ test("webhook: signature, repeat, wrong amount, failed, and the hourly check", a
   db.prepare("UPDATE orders SET created_at = datetime('now','-1 hour') WHERE id = ?").run(d);
   await reconcile();
   assert.equal(getOrder(d).status, "paid", "lost webhook is found");
+});
+
+const hookRaw = (body, event) => {
+  const raw = JSON.stringify(body);
+  return realFetch(`${base}/api/public/payments/razorpay/webhook`, { method: "POST", headers: { "Content-Type": "application/json", "X-Razorpay-Signature": sign("hook-secret", raw), "X-Razorpay-Event-Id": event }, body: raw });
+};
+
+test("every priced package: Razorpay gets the exact server amount and is told to capture", async () => {
+  openSales();
+  const who = { owner: await signup("owner"), agent: await signup("agent"), developer: await signup("developer") };
+  const plans = db.prepare("SELECT * FROM plans WHERE price_paise > 0 AND audience IN ('owner','agent','developer')").all();
+  assert.ok(plans.length >= 10, String(plans.length));
+  const propertyId = (await liveListing(who.owner)).id;
+  for (const p of plans) {
+    const c = who[p.audience];
+    const before = rzp.sent.length;
+    const r = await buy(c, p.code, { provider: "razorpay", amount: 1, ...(p.audience === "owner" ? { propertyId } : {}) });
+    assert.equal(r.status, 201, `${p.code} ${JSON.stringify(r.body)}`);
+    const { order, client: w } = r.body.data;
+    const sent = rzp.sent[before];
+    assert.equal(sent.amount, quote(p, c.account.id).total, p.code);
+    assert.deepEqual([sent.currency, sent.receipt, sent.payment.capture], ["INR", order.number, "automatic"]);
+    assert.equal(JSON.stringify(r.body).includes("key-secret"), false);
+    pay(`pay_all_${p.code}`, w.orderId, sent.amount);
+    const done = await c.call("POST", `/api/app/orders/${order.id}/confirm`, { razorpay_payment_id: `pay_all_${p.code}`, razorpay_signature: sign("key-secret", `${w.orderId}|pay_all_${p.code}`) });
+    assert.equal(done.body.data.result, "paid", p.code);
+    assert.ok(["active", "waiting"].includes(done.body.data.order.package.status), p.code);
+  }
+  const listed = (await admin("GET", "/api/admin/orders?status=paid")).body.data;
+  for (const p of plans) assert.ok(listed.some((o) => o.plan.code === p.code && o.payments[0].method === "upi"), p.code);
+});
+
+test("a closed window: nothing starts, 'check payment' finds the money, only for the buyer", async () => {
+  const c = await signup("agent");
+  const { order, client: w } = (await buy(c, "agent_growth", { provider: "razorpay" })).body.data;
+  const check = (who = c) => who.call("POST", `/api/app/orders/${order.id}/check`);
+  assert.equal((await check()).body.data.status, "created");
+  pay("pay_w1", w.orderId, 999900, "failed");
+  assert.equal((await check()).body.data.package, null, "a failed try starts nothing");
+  assert.equal((await check(await signup("agent"))).status, 404);
+  pay("pay_w2", w.orderId, 999900);
+  assert.equal((await check()).body.data.status, "paid");
+  assert.equal((await check()).body.data.status, "paid");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM subscriptions WHERE order_id = ?").get(order.id).n, 1);
+});
+
+test("money that went back never starts a package, and a capture race is not an error", async () => {
+  const c = await signup("agent");
+  const a = (await buy(c, "agent_growth", { provider: "razorpay" })).body.data;
+  pay("pay_back", a.client.orderId, 999900, "refunded");
+  const confirm = (o, id) => c.call("POST", `/api/app/orders/${o.order.id}/confirm`, { razorpay_payment_id: id, razorpay_signature: sign("key-secret", `${o.client.orderId}|${id}`) });
+  assert.equal((await confirm(a, "pay_back")).body.data.result, "failed");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM subscriptions WHERE order_id = ?").get(a.order.id).n, 0);
+  // Authorised when first seen; Razorpay captured it before our own request arrived.
+  const b = (await buy(c, "agent_premium", { provider: "razorpay" })).body.data;
+  let looks = 0;
+  const p = pay("pay_race", b.client.orderId, 2499900);
+  Object.defineProperty(p, "status", { enumerable: true, get: () => (++looks > 1 ? "captured" : "authorized") });
+  assert.equal((await confirm(b, "pay_race")).body.data.result, "paid");
+});
+
+test("refund webhook: before our answer, repeated, and made in the Razorpay panel", async () => {
+  const c = await signup("agent");
+  const paid = async (plan, id) => {
+    const o = (await buy(c, plan, { provider: "razorpay" })).body.data.order;
+    settle(getOrder(o.id), { id, amount: getOrder(o.id).total_paise, currency: "INR", status: "captured" });
+    return o;
+  };
+  const refundEv = (id, payment_id, notes = []) => ({ event: "refund.processed", payload: { refund: { entity: { id, payment_id, notes, status: "processed" } }, payment: { entity: { id: payment_id, order_id: "", amount: 1, currency: "INR", status: "refunded" } } } });
+  const o = await paid("agent_starter_plan", "pay_rw");
+  const normal = rzp.refund;
+  let hook;
+  rzp.refund = (body) => { hook = hookRaw(refundEv("rfnd_x", "pay_rw", body.notes), "r1"); return { id: "rfnd_x", status: "pending" }; };
+  const wasFetch = globalThis.fetch;
+  // The refund answer is held back until the webhook has been handled.
+  globalThis.fetch = async (u, x) => { const r = await wasFetch(u, x); if (String(u).endsWith("/refund")) assert.equal((await hook).status, 200); return r; };
+  const r = await admin("POST", `/api/admin/orders/${o.id}`, { action: "refund", amount: 3999, note: "Asked in time" });
+  globalThis.fetch = wasFetch;
+  rzp.refund = normal;
+  assert.equal(r.body.data.status, "refunded", JSON.stringify(r.body));
+  await hookRaw(refundEv("rfnd_x", "pay_rw"), "r2");
+  const rows = db.prepare("SELECT status FROM refunds WHERE order_id = ?").all(o.id);
+  assert.deepEqual(rows.map((x) => x.status), ["done"]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND title = 'Refund sent'").get(c.account.id).n, 1);
+  assert.equal(db.prepare("SELECT status FROM subscriptions WHERE order_id = ?").get(o.id).status, "refunded");
+  const out = await paid("agent_growth", "pay_panel");
+  await hookRaw(refundEv("rfnd_y", "pay_panel"), "r3");
+  assert.match(getOrder(out.id).problem, /refunded in the payment company/);
+});
+
+test("a Razorpay test key never works on the live server", async () => {
+  const { PROVIDERS } = await import("../src/lib/payments.js");
+  assert.equal(PROVIDERS.razorpay.ready(), true);
+  assert.equal(PROVIDERS.razorpay.mode(), "test");
+  process.env.NODE_ENV = "production";
+  try {
+    assert.equal(PROVIDERS.razorpay.ready(), false);
+    process.env.RAZORPAY_KEY_ID = "rzp_live_1";
+    assert.equal(PROVIDERS.razorpay.ready(), true);
+  } finally {
+    process.env.NODE_ENV = "test";
+    process.env.RAZORPAY_KEY_ID = "rzp_test_1";
+  }
 });
 
 test("UPI: one reference once, staff approve or reject", async () => {

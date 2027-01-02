@@ -45,10 +45,16 @@ Keys go in the server's environment file, never in code or chat.
 - **UPI by hand**: `UPI_ID`, `UPI_NAME`. The buyer pays, enters the reference, and staff approve it after
   finding the money in the bank.
 - **Razorpay**: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. In the Razorpay panel add
-  the webhook `<API address>/api/public/payments/razorpay/webhook` with the payment and refund events. Start with
-  test keys. If the web server sends a Content-Security-Policy for the dashboard, allow `checkout.razorpay.com`
+  the webhook `<API address>/api/public/payments/razorpay/webhook` with `payment.captured`, `payment.failed`,
+  `order.paid`, `refund.processed` and `refund.failed`. Test keys (`rzp_test_`) work only on a local computer: the live
+  server ignores them, because anybody could "pay" with a test card. Test and live mode each have their own webhook
+  and secret. Razorpay switches a webhook off after 24 hours of failures and then sends a mail.
+  Keep "customer pays the fee" off: the amount would no longer match the order. If the web server sends a Content-Security-Policy for the dashboard, allow `checkout.razorpay.com`
   and `api.razorpay.com`.
 - `PAYMENTS_TEST=true` shows a pretend payment for local tests. It is ignored in production.
+
+The order page asks Razorpay again after the window is closed, and the buyer can press "Check payment". The hourly
+check finds anything still missing.
 
 A package starts only after the server has confirmed the payment itself (payment company, signed webhook, or staff
 for UPI). The same payment arriving twice starts one package. Wrong amounts and late or double payments land in

@@ -8,6 +8,7 @@ import { cleanString, normalizeEmail, normalizePhone } from "../lib/validate.js"
 import { getConfig } from "../lib/config.js";
 import { hasEntitlement, mapPlan } from "../lib/plans.js";
 import { canBuy, handleEvent } from "../lib/commerce.js";
+import { readyProviders } from "../lib/payments.js";
 import { builderProjects, mapBuilder, publicBuilder } from "../lib/builders.js";
 import { qrCard } from "../lib/qrCard.js";
 import { dealerBySlug, dealerListings, listedBy, qrSubject } from "../lib/qrSubjects.js";
@@ -21,7 +22,7 @@ const router = Router();
 
 router.get("/india/plans", (_req, res) => {
   const { definition, delivery, unused, reportDays } = getConfig("lead_rules");
-  res.json({ data: db.prepare("SELECT * FROM plans WHERE active = 1 AND audience <> 'partner' ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), canBuy: canBuy(p) })), leadRules: definition ? { definition, delivery, unused, reportDays } : null });
+  res.json({ data: db.prepare("SELECT * FROM plans WHERE active = 1 AND audience <> 'partner' ORDER BY sort_order").all().map((p) => ({ ...mapPlan(p), canBuy: canBuy(p) })), leadRules: definition ? { definition, delivery, unused, reportDays } : null, online: readyProviders().includes("razorpay") });
 });
 
 // Which package fits, by the rules in the admin settings. Nothing is saved.

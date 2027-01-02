@@ -6,7 +6,8 @@
 //   confirm(order, body)         -> payment, checked with the provider (throws when not genuine)
 //   find(order)                  -> payments the provider has for this order
 //   event(rawBody, headers)      -> { id, type, providerOrderId, payment, refund } or null if the signature is wrong
-//   refund(payment, paise)       -> { id, done }
+//   refund(payment, paise, ref)  -> { id, done }  (ref = our refund id, comes back in the webhook)
+//   mode()                       -> "live" | "test", shown to staff
 // payment = { id, amount, currency, method, status: captured | failed | pending }
 import crypto from "crypto";
 import QRCode from "qrcode";
@@ -27,15 +28,30 @@ async function rzp(path, body) {
   if (!res.ok) throw new PaymentError(json?.error?.description || `Razorpay answered ${res.status}`);
   return json;
 }
-const fromRzp = (p) => ({ id: p.id, amount: p.amount, currency: p.currency, method: p.method || "", status: ["captured", "refunded"].includes(p.status) ? "captured" : p.status === "failed" ? "failed" : "pending" });
+// Money that already went back ("refunded") must never start a package.
+const fromRzp = (p) => ({ id: p.id, amount: p.amount, currency: p.currency, method: p.method || "", status: p.status === "captured" ? "captured" : ["failed", "refunded"].includes(p.status) ? "failed" : "pending" });
 // Money that is only authorised is not ours yet.
-const capture = async (p) => fromRzp(p.status === "authorized" ? await rzp(`/payments/${p.id}/capture`, { amount: p.amount, currency: p.currency }) : p);
+async function capture(p) {
+  if (p.status !== "authorized") return fromRzp(p);
+  try {
+    return fromRzp(await rzp(`/payments/${p.id}/capture`, { amount: p.amount, currency: p.currency }));
+  } catch (e) {
+    // Razorpay captures by itself too and may have been a moment faster: look again.
+    if (!(e instanceof PaymentError)) throw e;
+    return fromRzp(await rzp(`/payments/${p.id}`));
+  }
+}
+const testKey = () => env("RAZORPAY_KEY_ID").startsWith("rzp_test_");
 
 const razorpay = {
   label: "UPI, cards and net banking",
-  ready: () => Boolean(env("RAZORPAY_KEY_ID") && env("RAZORPAY_KEY_SECRET") && env("RAZORPAY_WEBHOOK_SECRET")),
+  // With a test key anybody could "buy" with a test card, so it never works on the live server.
+  ready: () => Boolean(env("RAZORPAY_KEY_ID") && env("RAZORPAY_KEY_SECRET") && env("RAZORPAY_WEBHOOK_SECRET")) && !(isProduction() && testKey()),
+  mode: () => (testKey() ? "test" : "live"),
   async start(order) {
-    const o = await rzp("/orders", { amount: order.total_paise, currency: order.currency, receipt: order.number, notes: { order: order.id } });
+    const o = await rzp("/orders", { amount: order.total_paise, currency: order.currency, receipt: order.number, notes: { order: order.id },
+      // Said per order, so a changed dashboard setting cannot leave money uncaptured. Minutes: 3 and 5 days.
+      payment: { capture: "automatic", capture_options: { automatic_expiry_period: 4320, manual_expiry_period: 7200, refund_speed: "normal" } } });
     return { providerOrderId: o.id, client: razorpay.client({ ...order, provider_order_id: o.id }) };
   },
   client: (order) => ({ key: env("RAZORPAY_KEY_ID"), orderId: order.provider_order_id, amount: order.total_paise, currency: order.currency }),
@@ -58,11 +74,11 @@ const razorpay = {
     return {
       id: String(headers["x-razorpay-event-id"] || crypto.createHash("sha256").update(raw).digest("hex")), type: String(b.event || ""),
       providerOrderId: p?.order_id || "", payment: p ? fromRzp(p) : null,
-      refund: r ? { id: r.id, status: r.status === "processed" ? "done" : r.status === "failed" ? "failed" : "pending" } : null,
+      refund: r ? { id: r.id, ref: String(r.notes?.refund || ""), paymentId: String(r.payment_id || p?.id || ""), status: r.status === "processed" ? "done" : r.status === "failed" ? "failed" : "pending" } : null,
     };
   },
-  async refund(payment, paise) {
-    const r = await rzp(`/payments/${payment.provider_payment_id}/refund`, { amount: paise });
+  async refund(payment, paise, ref) {
+    const r = await rzp(`/payments/${payment.provider_payment_id}/refund`, { amount: paise, notes: { refund: ref } });
     return { id: r.id, done: r.status === "processed" };
   },
 };

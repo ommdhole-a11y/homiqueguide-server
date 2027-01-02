@@ -195,25 +195,25 @@ export function handleEvent(name, raw, headers) {
   if (db.prepare("SELECT 1 FROM payment_events WHERE provider = ? AND event_id = ?").get(name, e.id)) return true;
   const order = e.providerOrderId ? db.prepare("SELECT * FROM orders WHERE provider = ? AND provider_order_id = ?").get(name, e.providerOrderId) : null;
   let result = "ignored";
-  if (e.refund) {
-    result = `refund ${e.refund.status}`;
-    if (e.refund.status !== "pending") {
-      const r = db.prepare("SELECT * FROM refunds WHERE provider_refund_id = ?").get(e.refund.id);
-      if (r) finishRefund(r, e.refund.status);
-    }
-  } else if (order && e.payment && ["payment.captured", "order.paid", "payment.failed"].includes(e.type)) result = settle(order, e.payment);
+  if (e.refund) result = refundEvent(name, e.refund);
+  else if (order && e.payment && ["payment.captured", "order.paid", "payment.failed"].includes(e.type)) result = settle(order, e.payment);
   // Saved last: if anything above throws, the provider sends the event again.
   db.prepare("INSERT OR IGNORE INTO payment_events (provider, event_id, type, order_id, result) VALUES (?, ?, ?, ?, ?)").run(name, e.id, e.type, order?.id || null, result);
   return true;
 }
 
+// Looks the order up at the provider: the buyer paid, but neither the browser nor the webhook told us.
+export async function checkOrder(o) {
+  const p = PROVIDERS[o.provider];
+  if (!p?.find || !p.ready() || !o.provider_order_id) return;
+  for (const pay of await p.find(o)) if (pay.status === "captured") settle(o, pay);
+}
+
 // Hourly: a payment whose browser closed and whose webhook was lost is still found.
 export async function reconcile() {
   for (const o of db.prepare("SELECT * FROM orders WHERE status IN ('created','failed') AND provider_order_id IS NOT NULL AND created_at > datetime('now','-3 days') AND created_at < datetime('now','-5 minutes')").all()) {
-    const p = PROVIDERS[o.provider];
-    if (!p?.ready()) continue;
     try {
-      for (const pay of await p.find(o)) if (pay.status === "captured") settle(o, pay);
+      await checkOrder(o);
     } catch (e) {
       console.error(`Payment check failed for ${o.number}:`, e.message);
     }
@@ -248,6 +248,37 @@ function issueInvoice(o) {
 
 const refundedSum = (orderId) => db.prepare("SELECT IFNULL(SUM(amount_paise), 0) n FROM refunds WHERE order_id = ? AND status <> 'failed'").get(orderId).n;
 
+// A refund told by webhook. It can arrive before our own request got its answer, so it is
+// also found by our id in the notes.
+function refundEvent(provider, e) {
+  const r = db.prepare("SELECT * FROM refunds WHERE provider_refund_id = ?").get(e.id) || db.prepare("SELECT * FROM refunds WHERE id = ?").get(e.ref);
+  if (r) {
+    db.prepare("UPDATE refunds SET provider_refund_id = ? WHERE id = ?").run(e.id, r.id);
+    if (e.status !== "pending" && r.status !== e.status) {
+      finishRefund(r, e.status);
+      endIfRefunded(r.order_id, r.reason);
+      startWaiting();
+    }
+    return `refund ${e.status}`;
+  }
+  const pay = db.prepare("SELECT * FROM payments WHERE provider = ? AND provider_payment_id = ?").get(provider, e.paymentId);
+  if (!pay || e.status !== "done") return `refund ${e.status}, not ours`;
+  // Made in the provider's own panel. The package is left alone: staff decide.
+  if (pay.status === "captured") db.prepare("UPDATE orders SET problem = 'Money was refunded in the payment company panel, not here. Check the amount there and the package.', updated_at = datetime('now') WHERE id = ?").run(pay.order_id);
+  else db.prepare("UPDATE payments SET note = 'Refunded at the payment company' WHERE id = ?").run(pay.id);
+  return "refund made outside";
+}
+
+// Everything paid back: the package ends.
+function endIfRefunded(orderId, reason) {
+  const o = getOrder(orderId);
+  const s = refundedSum(orderId) >= o.total_paise && db.prepare("SELECT * FROM subscriptions WHERE order_id = ? AND status <> 'refunded'").get(orderId);
+  if (!s) return;
+  db.prepare("UPDATE subscriptions SET status = 'refunded', ends_at = COALESCE(ends_at, ?), note = ? WHERE id = ?").run(nowIso(), reason, s.id);
+  endPromotions(s.id, "cancelled", "Refunded");
+  if (s.property_id) refreshFeatured(s.property_id);
+}
+
 function finishRefund(r, status) {
   db.prepare("UPDATE refunds SET status = ?, done_at = ? WHERE id = ?").run(status, status === "done" ? nowIso() : null, r.id);
   const o = getOrder(r.order_id);
@@ -269,7 +300,7 @@ export async function refundOrder(order, { amountPaise, reason, reference, actor
   db.prepare("INSERT INTO refunds (id, order_id, payment_id, amount_paise, reason, created_by) VALUES (?, ?, ?, ?, ?, ?)").run(id, order.id, pay.id, amountPaise, reason, actorId);
   let r;
   try {
-    r = manual ? { id: reference, done: true } : await PROVIDERS[order.provider].refund(pay, amountPaise);
+    r = manual ? { id: reference, done: true } : await PROVIDERS[order.provider].refund(pay, amountPaise, id);
   } catch (e) {
     // A clear "no" from the provider can be tried again. After a timeout the money may have
     // moved, so the row stays pending and blocks a second refund until staff look.
@@ -278,16 +309,11 @@ export async function refundOrder(order, { amountPaise, reason, reference, actor
     throw new OrderError(e instanceof PaymentError ? `The provider refused the refund: ${e.message}` : "The provider did not answer. Check the refund there before trying again.", 502);
   }
   db.transaction(() => {
+    // The webhook may have been faster and already closed this refund.
+    const now = db.prepare("SELECT status FROM refunds WHERE id = ?").get(id).status;
     db.prepare("UPDATE refunds SET provider_refund_id = ? WHERE id = ?").run(r.id, id);
-    finishRefund({ id, order_id: order.id, amount_paise: amountPaise }, r.done ? "done" : "pending");
-    if (refundedSum(order.id) >= order.total_paise) {
-      const s = db.prepare("SELECT * FROM subscriptions WHERE order_id = ?").get(order.id);
-      if (s) {
-        db.prepare("UPDATE subscriptions SET status = 'refunded', ends_at = COALESCE(ends_at, ?), note = ? WHERE id = ?").run(nowIso(), reason, s.id);
-        endPromotions(s.id, "cancelled", "Refunded");
-        if (s.property_id) refreshFeatured(s.property_id);
-      }
-    }
+    if (now === "pending") finishRefund({ id, order_id: order.id, amount_paise: amountPaise }, r.done ? "done" : "pending");
+    endIfRefunded(order.id, reason);
   })();
   startWaiting();
 }

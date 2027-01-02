@@ -6,7 +6,7 @@ import db from "../../db.js";
 import { audit, rateLimit } from "../../lib/security.js";
 import { findPropertyFor, canEditProperty, findLeadFor } from "../../lib/access.js";
 import { audiencesOf, featuredAllowance, featuredUsed, getPlan, hasEntitlement, leadsDelivered, mapPlan, needsProperty, visitsDone } from "../../lib/plans.js";
-import { OrderError, canBuy, createOrder, getOrder, mapOrder, quote, readBilling, settle, submitUtr } from "../../lib/commerce.js";
+import { OrderError, canBuy, checkOrder, createOrder, getOrder, mapOrder, quote, readBilling, settle, submitUtr } from "../../lib/commerce.js";
 import { PROVIDERS, PaymentError, readyProviders } from "../../lib/payments.js";
 import { recommendFor } from "../../lib/recommend.js";
 import { invoicePdf } from "../../lib/invoicePdf.js";
@@ -137,6 +137,15 @@ router.post("/orders/:id/confirm", loadOrder, safe(async (req, res) => {
   if (!provider?.confirm || !provider.ready()) return fail(res, 409, "This order cannot be confirmed here.");
   const result = settle(req.order, await provider.confirm(req.order, req.body));
   res.json({ data: { result, order: mapOrder(getOrder(req.order.id)) } });
+}));
+// "I have paid": asks the payment company now instead of waiting for the hourly check.
+const limitCheck = rateLimit({ name: "order-check", limit: 60, windowMs: 60 * 60_000, key: (req) => req.account.id });
+router.post("/orders/:id/check", limitCheck, loadOrder, safe(async (req, res) => {
+  if (["created", "failed", "expired"].includes(req.order.status)) try { await checkOrder(req.order); } catch (e) {
+    console.error(`Payment check failed for ${req.order.number}:`, e.message);
+    return fail(res, 502, "The payment company is not answering. Please check again in a few minutes.");
+  }
+  res.json({ data: mapOrder(getOrder(req.order.id)) });
 }));
 router.post("/orders/:id/utr", loadOrder, safe(async (req, res) => {
   submitUtr(req.order, req.body?.utr);
