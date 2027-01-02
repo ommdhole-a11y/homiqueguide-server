@@ -188,6 +188,12 @@ export function welcomeWhatsApp(user) {
   if (getConfig("wa_auto").welcome && user?.phone && optedIn(user.phone)) queue("welcome", user.phone, "account", "hg_welcome", [first(user.name)]);
 }
 
+// Checkout offers WhatsApp only when a receipt can really go: a free open chat, or paid receipts.
+const receiptPaid = () => {
+  const cfg = getConfig("wa_auto");
+  return (cfg.mode === "paid" || cfg.receiptPaid) && health().ready && templates().hg_receipt?.status === "APPROVED";
+};
+export const canSendReceipt = (phone) => waReady() && getConfig("wa_auto").receipt && (receiptPaid() || chatOpen(phone));
 // The buyer asked for it at checkout. STOP still wins.
 export function receiptWhatsApp({ orderId, phone, name, plan, amount, number }) {
   if (!getConfig("wa_auto").receipt || db.prepare("SELECT 1 FROM wa_optin WHERE phone = ? AND opted_out_at IS NOT NULL").get(phone)) return;
@@ -291,7 +297,7 @@ const quiet = (phone, kind, now) => {
 export async function sendReceipts(now = Date.now(), batch = 20) {
   const cfg = getConfig("wa_auto");
   if (!cfg.receipt) return;
-  const paid = (cfg.mode === "paid" || cfg.receiptPaid) && health().ready && templates().hg_receipt?.status === "APPROVED";
+  const paid = receiptPaid();
   const rows = db.prepare("SELECT * FROM wa_outbox WHERE kind = 'receipt' AND status = 'queued' AND expires_at > ? ORDER BY id").all(iso(now));
   const done = db.prepare("UPDATE wa_outbox SET status = CASE WHEN status = 'sending' THEN ? ELSE status END, error = ?, wamid = ? WHERE id = ?");
   let n = 0;

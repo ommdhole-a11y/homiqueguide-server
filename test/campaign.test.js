@@ -309,6 +309,7 @@ test("receipt: PDF in an open chat, paid message only when allowed, once, STOP r
   await w.sendReceipts();
   assert.equal(sent.length, 0, "chat closed in free mode: it waits");
   db.prepare("INSERT INTO wa_contacts (phone, last_in_at) VALUES (?, ?)").run(u.phone, ago(1));
+  assert.ok(w.canSendReceipt(u.phone));
   await w.sendReceipts();
   await w.sendReceipts();
   assert.equal(sent.length, 1);
@@ -317,6 +318,7 @@ test("receipt: PDF in an open chat, paid message only when allowed, once, STOP r
   assert.equal(Buffer.from(await uploads[0].arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
   db.exec("DELETE FROM wa_contacts");
   await w.syncMeta();
+  assert.ok(!w.canSendReceipt(u.phone));
   setConfig("wa_auto", { ...DEFAULTS.wa_auto, receiptPaid: true });
   bill("r2");
   await w.sendReceipts();

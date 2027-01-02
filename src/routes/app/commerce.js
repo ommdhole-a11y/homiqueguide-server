@@ -12,7 +12,7 @@ import { recommendFor } from "../../lib/recommend.js";
 import { invoiceFile, invoicePdf } from "../../lib/invoicePdf.js";
 import { getConfig } from "../../lib/config.js";
 import { emailConfigured, sendPaymentToCheck } from "../../services/email.js";
-import { openedPackage } from "../../lib/waCampaign.js";
+import { canSendReceipt, openedPackage } from "../../lib/waCampaign.js";
 import { placeSlug } from "../../lib/geo.js";
 import { fail, notFound, str } from "./helpers.js";
 
@@ -97,7 +97,7 @@ router.get("/checkout", safe(async (req, res) => {
     plan: mapPlan(plan), canBuy: canBuy(plan), coupon, couponError,
     quote: q && Object.fromEntries(Object.entries(q).map(([k, v]) => [k, ["list", "discount", "base", "tax", "total"].includes(k) ? v / 100 : v])),
     providers: readyProviders().map((k) => ({ key: k, label: PROVIDERS[k].label })),
-    leadRules: plan.lead_min ? getConfig("lead_rules") : null,
+    leadRules: plan.lead_min ? getConfig("lead_rules") : null, whatsappReceipt: canSendReceipt(req.account.phone),
     properties: needsProperty(plan) ? db.prepare("SELECT id, title, city, status, moderation_status AS review FROM properties WHERE (owner_user_id = @me OR (created_by = @me AND organization_id IS NOT NULL)) AND region = 'India' AND deleted_at IS NULL AND status <> 'Sold' AND moderation_status <> 'rejected' ORDER BY updated_at DESC LIMIT 200").all({ me }) : null,
     running: running.map((r) => ({ propertyId: r.property_id, endsAt: r.ends_at })),
     billing: last ? JSON.parse(last.billing) : { name: req.account.name, email: req.account.email, phone: req.account.phone || "", businessName: profile.company_name || "", gstin: profile.gst_number || "", address: "", city: profile.city || "", state: profile.state || "", postalCode: "" },
