@@ -11,7 +11,7 @@ import { getConfig } from "./config.js";
 import { inr } from "./alerts.js";
 import { cleanString, normalizePhone } from "./validate.js";
 import { invoiceFile, invoicePdf } from "./invoicePdf.js";
-import { SITE, DASH, waReady, waSent, waLimits, chatOpen, sendLink, sendPdf, sendTemplate, graphCall } from "./whatsapp.js";
+import { SITE, DASH, receiptsReady, waReady, waSent, waLimits, chatOpen, sendLink, sendPdf, sendTemplate, graphCall } from "./whatsapp.js";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -91,7 +91,7 @@ const waba = () => (process.env.WA_WABA_ID || "").trim();
 
 // What Meta says now: which templates are approved and whether we may send.
 export async function syncMeta() {
-  if (!waReady() || !waba()) return;
+  if (!receiptsReady() || !waba()) return;
   const list = await graphCall(`${waba()}/message_templates?fields=name,status,category,rejected_reason,components&limit=200`);
   store("wa_templates", Object.fromEntries(list.data.filter((t) => /^hgc?_/.test(t.name)).map((t) => {
     const buttons = t.components.find((c) => c.type === "BUTTONS")?.buttons || [];
@@ -107,12 +107,12 @@ export async function syncMeta() {
 }
 
 // Sends the built-in templates Meta does not have yet for approval.
-export async function submitTemplates() {
+export async function submitTemplates(only = null) {
   await syncMeta();
   const have = templates();
   const out = [];
   for (const [name, t] of Object.entries(TEMPLATES())) {
-    if (have[name]) continue;
+    if (have[name] || (only && !only.includes(name))) continue;
     try {
       await graphCall(`${waba()}/message_templates`, toMeta(name, t));
       out.push({ name, ok: true });
@@ -193,7 +193,7 @@ const receiptPaid = () => {
   const cfg = getConfig("wa_auto");
   return (cfg.mode === "paid" || cfg.receiptPaid) && health().ready && templates().hg_receipt?.status === "APPROVED";
 };
-export const canSendReceipt = (phone) => waReady() && getConfig("wa_auto").receipt && (receiptPaid() || chatOpen(phone));
+export const canSendReceipt = (phone) => receiptsReady() && getConfig("wa_auto").receipt && (receiptPaid() || (waReady() && chatOpen(phone)));
 // The buyer asked for it at checkout. STOP still wins.
 export function receiptWhatsApp({ orderId, phone, name, plan, amount, number }) {
   if (!getConfig("wa_auto").receipt || db.prepare("SELECT 1 FROM wa_optin WHERE phone = ? AND opted_out_at IS NOT NULL").get(phone)) return;
@@ -303,7 +303,7 @@ export async function sendReceipts(now = Date.now(), batch = 20) {
   let n = 0;
   for (const m of rows) {
     if (n >= batch) break;
-    const open = chatOpen(m.phone, now);
+    const open = waReady() && chatOpen(m.phone, now);
     const use = paidUse(now);
     if (open ? waSent() >= waLimits().hard : !paid || use.day >= cfg.dailyMax || use.month >= cfg.monthlyMax) continue;
     const inv = db.prepare("SELECT * FROM invoices WHERE order_id = ?").get(m.ref);
@@ -390,7 +390,7 @@ let busy = false;
 let synced = 0;
 // Every minute.
 export async function runWhatsApp(now = Date.now()) {
-  if (busy || !waReady()) return;
+  if (busy || !receiptsReady()) return;
   busy = true;
   try {
     if (now - synced > 30 * 60_000) {
@@ -398,6 +398,7 @@ export async function runWhatsApp(now = Date.now()) {
       await syncMeta().catch((e) => console.error("WhatsApp status check failed:", e.message));
     }
     await sendReceipts(now);
+    if (!waReady()) return;
     const cfg = getConfig("wa_auto");
     if (cfg.listing) queueListings(now);
     if (cfg.package) queuePackages(now);

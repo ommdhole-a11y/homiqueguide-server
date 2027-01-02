@@ -330,6 +330,35 @@ test("receipt: PDF in an open chat, paid message only when allowed, once, STOP r
   assert.equal(statusOf("receipt").length, 2, "STOP wins");
 });
 
+test("receipts only: the receipt goes, the bot and every other message stay off", async () => {
+  setConfig("wa_auto", { ...PAID, receiptPaid: true });
+  const u = await signup("owner");
+  db.exec("DELETE FROM wa_outbox");
+  const phone = u.phone;
+  db.prepare("INSERT INTO orders (id, number, user_id, plan_code, snapshot, billing, list_paise, discount_paise, base_paise, tax_paise, total_paise, provider, status) VALUES ('only1', 'N-only1', ?, 'owner_boost', '{}', '{}', 100, 0, 100, 0, 100, 'test', 'paid')").run(u.id);
+  db.prepare("INSERT INTO invoices (id, number, order_id, data, issued_at) VALUES ('only1', 'HQR/only1', 'only1', '{}', ?)").run(ago(0));
+  w.welcomeWhatsApp({ phone, name: "Asha" });
+  w.receiptWhatsApp({ orderId: "only1", phone, name: "Asha", plan: "Boost", amount: "₹1", number: "HQR/only1" });
+  await w.syncMeta();
+  const t = process.env.WA_TOKEN;
+  delete process.env.WA_TOKEN;
+  process.env.WA_TOKEN_OFF = t;
+  try {
+    await w.runWhatsApp();
+    assert.equal(sent.length, 0, "off without the switch");
+    assert.ok(!w.canSendReceipt(phone));
+    process.env.WA_RECEIPTS = "on";
+    assert.ok(w.canSendReceipt(phone));
+    await w.runWhatsApp();
+    assert.deepEqual(sent.map((m) => m.template.name), ["hg_receipt"]);
+    assert.equal((await call("GET", "/api/app/phone-check", null, { cookie: u.cookie || "" })).body?.data?.available ?? false, false);
+  } finally {
+    process.env.WA_TOKEN = t;
+    delete process.env.WA_RECEIPTS;
+    delete process.env.WA_TOKEN_OFF;
+  }
+});
+
 test("free mode: Excel numbers are sent by hand and remembered", async () => {
   setConfig("wa_auto", DEFAULTS.wa_auto);
   const rows = [{ phone: "9822000001", name: "Ravi" }];

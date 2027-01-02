@@ -13,6 +13,10 @@ export const waLimits = () => {
   return { limit, soft: Math.floor(limit * 0.9), hard: Math.floor(limit * 0.99) };
 };
 export const waReady = () => Boolean(env("WA_PHONE_ID") && env("WA_TOKEN") && env("WA_APP_SECRET") && env("WA_VERIFY_TOKEN"));
+// WA_RECEIPTS=on sends payment receipts while the bot and all other messages stay off
+// (their token is then kept as WA_TOKEN_OFF).
+const token = () => env("WA_TOKEN") || (env("WA_RECEIPTS") === "on" ? env("WA_TOKEN_OFF") : "");
+export const receiptsReady = () => Boolean(env("WA_PHONE_ID") && token());
 const graph = (p) => `https://graph.facebook.com/${env("WA_GRAPH_VERSION") || "v23.0"}/${p}`;
 export const SITE = () => (process.env.SITE_URL || "https://homiqueguide.com").replace(/\/$/, "");
 export const DASH = () => (process.env.DASHBOARD_URL || "http://localhost:5174").replace(/\/$/, "");
@@ -47,7 +51,7 @@ async function send(to, content) {
 // A Graph API call about our account. body: sent as a POST. Throws Meta's own message.
 export async function graphCall(path, body) {
   const r = await fetch(graph(path), {
-    method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${env("WA_TOKEN")}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${token()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20_000),
   });
   const j = await r.json().catch(() => ({}));
